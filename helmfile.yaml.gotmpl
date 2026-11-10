@@ -128,6 +128,18 @@ releases:
     values:
       - values/unifi.yaml.gotmpl
 
+  - name: pihole
+    namespace: pihole
+    chart: bjw-s/app-template
+    version: 4.6.2
+    installed: {{ .Values.pihole.enabled }}
+    needs:
+      - metallb-system/cluster-config
+      - longhorn-system/longhorn
+      - vault-secrets-operator-system/vault-auth   # pihole-web Secret comes from Vault
+    values:
+      - values/pihole.yaml.gotmpl
+
   # Privileged systemd-PID1 appliance with bundled Mongo/Postgres/RabbitMQ. See README.
   - name: unifi-os
     namespace: unifi-os

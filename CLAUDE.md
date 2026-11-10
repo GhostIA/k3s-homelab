@@ -46,13 +46,14 @@ Ansible reads secrets from 1Password at run time, so `op` must be signed in on t
 |---|---|---|
 | `192.168.30.0/24` | k3s **node VLAN** | real L2 VLAN on the hEX S. mu-docker `.15`, radxa-qcom `.26`, tachyon `.29`, rubik-pi `.30` |
 | `192.168.31.0/27` | **MetalLB service VIPs** (Omada `.10`, UniFi `.11`, Vault `.12`, UniFi OS `.13`) | **not a VLAN**: no interface, no L2, no DHCP. Exists only as BGP `/32` routes from MetalLB speakers (AS 65010, eBGP) to the hEX S |
+| `192.168.71.0/29` | **MetalLB DNS VIPs** (Pi-hole `.1` for VLAN 70) | same as `.31`: routed-only BGP `/32`s, MetalLB pool `dns`, accepted by the hEX S `k3s-in` filter |
 | `10.42.0.0/16` | pod CIDR (k3s default) | flannel VXLAN overlay, never advertised to the LAN; pods egress via SNAT on their node |
 | `10.43.0.0/16` | Service ClusterIPs | kube-proxy, in-cluster only |
 
 ### Why VIPs live in .31, not .30
 MetalLB in BGP mode **does not answer ARP**. If a VIP sat inside `192.168.30.0/24`, every host on that VLAN would treat it as on-link and ARP for it directly instead of going through the hEX S. Nothing would answer, so the VIP would be unreachable from its own VLAN, even though routed clients (whose traffic follows the `/32`) would work. Keeping VIPs in a separate, routed-only range also:
 - avoids collisions with DHCP/static addresses on the node VLAN
-- gives a hard BGP filter boundary: the hEX S `k3s-in` filter accepts only `/32`s inside `192.168.31.0/27`, so a misconfigured speaker can't inject anything else
+- gives a hard BGP filter boundary: the hEX S `k3s-in` filter accepts only `/32`s inside `192.168.31.0/27` and `192.168.71.0/29`, so a misconfigured speaker can't inject anything else
 - makes VIP traffic distinguishable from node traffic in firewall rules and logs
 
 **Constraints:** nothing on the hEX S may have an address in `192.168.31.0/24` (check with `/ip address print where address~"192.168.31."`), and the node VLAN must stay a `/24`. A `/23` would swallow `.31`.

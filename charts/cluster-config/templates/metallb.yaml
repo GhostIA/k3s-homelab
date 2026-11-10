@@ -7,6 +7,18 @@ spec:
   addresses:
     - {{ .Values.metallb.pool }}
   autoAssign: false
+{{- if .Values.metallb.dnsPool }}
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: dns
+  namespace: metallb-system
+spec:
+  addresses:
+    - {{ .Values.metallb.dnsPool }}
+  autoAssign: false
+{{- end }}
 ---
 apiVersion: metallb.io/v1beta2
 kind: BGPPeer
@@ -26,4 +38,7 @@ metadata:
 spec:
   ipAddressPools:
     - lan
+    {{- if .Values.metallb.dnsPool }}
+    - dns
+    {{- end }}
   aggregationLength: 32

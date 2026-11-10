@@ -70,7 +70,7 @@ The sudo password comes from `vault.yml`. Use `-K` instead if you'd rather type 
 ## 3. hEX S BGP (RouterOS 7.20+, instance `default`). One connection per node
 ```routeros
 /routing filter rule
-add chain=k3s-in  rule="if (dst in 192.168.31.0/27 && dst-len == 32) { accept } else { reject }"
+add chain=k3s-in  rule="if ((dst in 192.168.31.0/27 || dst in 192.168.71.0/29) && dst-len == 32) { accept } else { reject }"
 add chain=k3s-out rule="reject"
 /routing bgp connection
 add name=k3s-<node> instance=default remote.address=<NODE_IP> remote.as=65010 local.role=ebgp input.filter=k3s-in output.filter-chain=k3s-out
@@ -119,7 +119,7 @@ vault write auth/kubernetes/config kubernetes_host=https://kubernetes.default.sv
 vault secrets enable -path=secret -version=2 kv
 AUD=https://kubernetes.default.svc.cluster.local
 # app=namespace:serviceaccount, kept in step with env.yaml vaultAuth
-for spec in omada:omada:omada-omada-controller unifi:unifi:default tailscale:tailscale:operator; do
+for spec in omada:omada:omada-omada-controller unifi:unifi:default tailscale:tailscale:operator pihole:pihole:default; do
   app=${spec%%:*}; rest=${spec#*:}; ns=${rest%%:*}; sa=${rest#*:}
   printf "path \"secret/data/%s/*\" {\n  capabilities = [\"read\"]\n}\npath \"secret/metadata/%s/*\" {\n  capabilities = [\"read\", \"list\"]\n}\n" $app $app \
     | vault policy write $app -

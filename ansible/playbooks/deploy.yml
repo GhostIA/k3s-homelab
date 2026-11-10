@@ -73,7 +73,7 @@
         kind: Namespace
         name: "{{ item }}"
         state: present
-      loop: [omada, unifi, vault, vault-secrets-operator-system]
+      loop: [omada, unifi, vault, vault-secrets-operator-system, pihole]
 
     - name: Local secrets dir
       ansible.builtin.file:
