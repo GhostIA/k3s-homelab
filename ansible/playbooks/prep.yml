@@ -1,0 +1,168 @@
+# Fills the gaps k3s.orchestration doesn't cover for this homelab:
+# Longhorn deps, nft kernel modules, SELinux on/off handling, /srv/k3s,
+# Docker shutdown, and firewalld rules that keep SSH working.
+- name: Homelab node prep
+  hosts: k3s_cluster
+  gather_facts: true
+  become: true
+  tasks:
+    # ---------- Docker (only hosts with stop_docker: true) ----------
+    - name: Leave Docker Swarm and stop Docker
+      when: stop_docker | default(false) | bool
+      block:
+        - name: Leave Swarm
+          ansible.builtin.command: docker swarm leave --force
+          register: prep_swarm
+          changed_when: prep_swarm.rc == 0
+          failed_when: false
+        - name: Disable Docker
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            state: stopped
+            enabled: false
+          loop: [docker.socket, docker.service]
+          failed_when: false
+
+    # ---------- packages ----------
+    - name: Longhorn + SELinux packages (RedHat family)
+      when: ansible_facts['os_family'] == 'RedHat'
+      ansible.builtin.package:
+        name: "{{ ['iscsi-initiator-utils', 'nfs-utils', 'policycoreutils-python-utils']
+                  + (['container-selinux'] if ansible_facts['selinux']['status'] == 'enabled' else []) }}"
+        state: present
+
+    - name: Longhorn packages (Debian family)
+      when: ansible_facts['os_family'] == 'Debian'
+      ansible.builtin.package:
+        name: [open-iscsi, nfs-common]
+        state: present
+
+    - name: Enable iscsid
+      ansible.builtin.systemd_service:
+        name: iscsid
+        state: started
+        enabled: true
+
+    # ---------- kernel modules (nft path; works on vendor kernels without legacy ip_tables) ----------
+    - name: Persist kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/k3s.conf
+        mode: "0644"
+        content: |
+          br_netfilter
+          overlay
+          vxlan
+          nf_tables
+          nft_compat
+          nft_nat
+          nft_masq
+          nft_ct
+          xt_MASQUERADE
+          xt_comment
+
+    - name: Load kernel modules
+      community.general.modprobe:
+        name: "{{ item }}"
+        state: present
+      loop: [br_netfilter, overlay, vxlan, nf_tables, nft_compat, nft_nat, nft_masq, nft_ct, xt_MASQUERADE, xt_comment]
+
+    # ---------- data dir + SELinux ----------
+    - name: Create k3s data dir
+      ansible.builtin.file:
+        path: "{{ k3s_server_location }}"
+        state: directory
+        mode: "0700"
+
+    - name: SELinux enabled - label data dir like /var/lib/rancher
+      when: ansible_facts['selinux']['status'] == 'enabled'
+      block:
+        - name: Check existing equivalence rule
+          ansible.builtin.command: semanage fcontext -l -C
+          register: prep_fcontext
+          changed_when: false
+        - name: Add equivalence rule
+          when: k3s_server_location ~ ' = /var/lib/rancher' not in prep_fcontext.stdout
+          ansible.builtin.command: "semanage fcontext -a -e /var/lib/rancher {{ k3s_server_location }}"
+          changed_when: true
+        - name: Restore context
+          ansible.builtin.command: "restorecon -R {{ k3s_server_location }}"
+          changed_when: false
+
+    - name: SELinux disabled - tell the installer not to label
+      when: ansible_facts['selinux']['status'] != 'enabled'
+      ansible.builtin.set_fact:
+        extra_install_envs:
+          INSTALL_K3S_SKIP_SELINUX_RPM: "true"
+          INSTALL_K3S_SELINUX_WARN: "true"
+
+    # ---------- firewalld ----------
+    - name: Check firewalld
+      ansible.builtin.systemd_service:
+        name: firewalld
+      register: prep_firewalld
+      failed_when: false
+
+    - name: Firewalld extras on top of what k3s.orchestration opens
+      when:
+        - manage_firewall | bool
+        - prep_firewalld.status.ActiveState | default('') == 'active'
+      block:
+        # k3s.orchestration binds every node IP to zone `internal`; keep SSH/Cockpit working
+        # between nodes once that happens (this is what locked you out before).
+        - name: Keep SSH + Cockpit in zone internal
+          ansible.posix.firewalld:
+            zone: internal
+            service: "{{ item }}"
+            state: enabled
+            permanent: true
+            immediate: true
+          loop: [ssh, cockpit]
+
+        - name: MetalLB memberlist
+          ansible.posix.firewalld:
+            zone: internal
+            port: "{{ item }}"
+            state: enabled
+            permanent: true
+            immediate: true
+          loop: [7946/tcp, 7946/udp]
+
+        - name: CNI interfaces trusted
+          ansible.posix.firewalld:
+            zone: trusted
+            interface: "{{ item }}"
+            state: enabled
+            permanent: true
+            immediate: true
+          loop: [cni0, flannel.1]
+
+        - name: Default zone
+          ansible.builtin.command: firewall-cmd --get-default-zone
+          register: prep_default_zone
+          changed_when: false
+
+        - name: Kubernetes API from the admin machine (servers only)
+          when: inventory_hostname in groups['server']
+          ansible.posix.firewalld:
+            zone: "{{ prep_default_zone.stdout }}"
+            rich_rule: "rule family=ipv4 source address={{ item }} port port={{ api_port | default(6443) }} protocol=tcp accept"
+            state: enabled
+            permanent: true
+            immediate: true
+          loop: "{{ admin_cidrs }}"
+
+        - name: Check forward policy
+          ansible.builtin.command: firewall-cmd --permanent --get-policies
+          register: prep_policies
+          changed_when: false
+
+        - name: Allow MetalLB VIP traffic to be forwarded into pods
+          when: "'k3s-to-pods' not in prep_policies.stdout.split()"
+          ansible.builtin.shell: |
+            set -e
+            firewall-cmd --permanent --new-policy=k3s-to-pods
+            firewall-cmd --permanent --policy=k3s-to-pods --add-ingress-zone=ANY
+            firewall-cmd --permanent --policy=k3s-to-pods --add-egress-zone=trusted
+            firewall-cmd --permanent --policy=k3s-to-pods --set-target=ACCEPT
+            firewall-cmd --reload
+          changed_when: true

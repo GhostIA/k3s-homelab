@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cluster-config
+description: MetalLB BGP config and optional Tailscale Connector
+type: application
+version: 0.1.0

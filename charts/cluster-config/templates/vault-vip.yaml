@@ -1,0 +1,26 @@
+# One IP for the Vault cluster. Selects only the pod Vault itself labels as leader
+# (vault-active=true via service_registration "kubernetes"); MetalLB re-advertises
+# from the new leader's node on failover. Namespace `vault` is created in README step 4.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault-vip
+  namespace: vault
+  annotations:
+    metallb.io/loadBalancerIPs: {{ .Values.metallb.ips.vault }}
+    tailscale.com/expose: "true"
+    tailscale.com/hostname: vault
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  publishNotReadyAddresses: false
+  selector:
+    app.kubernetes.io/name: vault
+    app.kubernetes.io/instance: vault
+    component: server
+    vault-active: "true"
+  ports:
+    - name: https
+      port: 8200
+      targetPort: 8200
+      protocol: TCP

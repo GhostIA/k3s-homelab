@@ -1,0 +1,65 @@
+# Raft integrated storage replicates itself → node-local disk (local-path), NOT Longhorn
+# (Longhorn underneath would double-replicate and add latency to every Raft commit).
+global:
+  tlsDisable: false
+
+injector:
+  enabled: false        # turn on when you start injecting secrets into pods
+
+server:
+  extraEnvironmentVars:
+    VAULT_CACERT: /vault/userconfig/vault-tls/ca.crt
+
+  volumes:
+    - name: vault-tls
+      secret:
+        secretName: vault-tls
+  volumeMounts:
+    - name: vault-tls
+      mountPath: /vault/userconfig/vault-tls
+      readOnly: true
+
+  # Spread over every node, netctl nodes included. The chart's default hard
+  # anti-affinity (1 pod per hostname) stays in place.
+  tolerations:
+    - {key: {{ .Values.netctl.label }}, operator: Equal, value: {{ .Values.netctl.value }}, effect: NoSchedule}
+
+  dataStorage:
+    enabled: true
+    storageClass: local-path
+    size: 5Gi
+  auditStorage:
+    enabled: true
+    storageClass: local-path
+    size: 5Gi
+
+  ha:
+    enabled: true
+    replicas: {{ .Values.vault.replicas }}
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = true
+        disable_mlock = true
+
+        listener "tcp" {
+          address         = "[::]:8200"
+          cluster_address = "[::]:8201"
+          tls_disable     = 0
+          tls_cert_file   = "/vault/userconfig/vault-tls/tls.crt"
+          tls_key_file    = "/vault/userconfig/vault-tls/tls.key"
+          tls_min_version = "tls13"
+        }
+
+        storage "raft" {
+          path = "/vault/data"
+          {{- range $i := until (int .Values.vault.replicas) }}
+          retry_join {
+            leader_api_addr     = "https://vault-{{ $i }}.vault-internal:8200"
+            leader_ca_cert_file = "/vault/userconfig/vault-tls/ca.crt"
+          }
+          {{- end }}
+        }
+
+        service_registration "kubernetes" {}

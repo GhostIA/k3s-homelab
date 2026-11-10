@@ -1,0 +1,14 @@
+{{- $tol := printf "%s=%s:NoSchedule" .Values.netctl.label .Values.netctl.value }}
+persistence:
+  defaultClass: false               # local-path stays default; apps opt in with storageClassName: longhorn
+  defaultClassReplicaCount: {{ .Values.longhorn.replicas }}
+
+defaultSettings:
+  taintToleration: {{ $tol | quote }}
+
+longhornManager:
+  tolerations:
+    - {key: {{ .Values.netctl.label }}, operator: Equal, value: {{ .Values.netctl.value }}, effect: NoSchedule}
+longhornDriver:
+  tolerations:
+    - {key: {{ .Values.netctl.label }}, operator: Equal, value: {{ .Values.netctl.value }}, effect: NoSchedule}

@@ -1,0 +1,11 @@
+{{- if .Values.tailscale.connector.enabled }}
+apiVersion: tailscale.com/v1alpha1
+kind: Connector
+metadata:
+  name: {{ .Values.tailscale.connector.hostname }}
+spec:
+  hostname: {{ .Values.tailscale.connector.hostname }}
+  subnetRouter:
+    advertiseRoutes:
+      {{- toYaml .Values.tailscale.connector.routes | nindent 6 }}
+{{- end }}

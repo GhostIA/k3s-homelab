@@ -1,0 +1,196 @@
+# Cluster-side setup + helmfile, run from the control machine (needs kubectl, helm, helmfile).
+#   ansible-playbook playbooks/deploy.yml                 # everything except Omada
+#   ansible-playbook playbooks/deploy.yml -e deploy_omada=true   # after Swarm Omada is scaled to 0
+- name: Collect node names
+  hosts: k3s_cluster
+  gather_facts: true
+  gather_subset: [min]
+  become: false
+
+- name: Namespaces, secrets, labels, Vault TLS, helmfile
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    repo_root: "{{ playbook_dir }}/../.."
+    secrets_from: "{{ hostvars[groups['server'][0]] }}"
+    pki_dir: "{{ lookup('env', 'HOME') }}/.vault-pki"
+    local_secrets: "{{ lookup('env', 'HOME') }}/.k3s-homelab"
+    kube_context: k3s-homelab
+    deploy_omada: false
+  tasks:
+    - name: Load env.yaml
+      ansible.builtin.include_vars:
+        file: "{{ repo_root }}/env.yaml"
+        name: env
+
+    - name: Env.yaml must be fully filled in
+      ansible.builtin.assert:
+        that: "'FILL' not in (env | to_json)"
+        fail_msg: "env.yaml still contains FILL values"
+
+    # ---------- nodes ----------
+    - name: Label + taint netctl nodes
+      kubernetes.core.k8s:
+        context: "{{ kube_context }}"
+        state: patched
+        kind: Node
+        name: "{{ hostvars[item]['ansible_facts']['nodename'] }}"
+        definition:
+          metadata:
+            labels:
+              "{{ env.netctl.label }}": "{{ env.netctl.value }}"
+          spec:
+            taints:
+              - key: "{{ env.netctl.label }}"
+                value: "{{ env.netctl.value }}"
+                effect: NoSchedule
+      loop: "{{ hostvars | dict2items | selectattr('key', 'in', groups['k3s_cluster'])
+                | selectattr('value.netctl', 'defined') | selectattr('value.netctl') | map(attribute='key') | list }}"
+
+    # ---------- namespaces + secrets ----------
+    - name: Namespaces
+      kubernetes.core.k8s:
+        context: "{{ kube_context }}"
+        kind: Namespace
+        name: "{{ item }}"
+        state: present
+      loop: [omada, unifi, vault]
+
+    - name: Local secrets dir
+      ansible.builtin.file:
+        path: "{{ local_secrets }}"
+        state: directory
+        mode: "0700"
+
+    - name: Secret omada-mongo
+      kubernetes.core.k8s:
+        context: "{{ kube_context }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: omada-mongo, namespace: omada}
+          type: Opaque
+          stringData:
+            url: "{{ secrets_from.vault_omada_mongo_uri }}"
+      no_log: true
+
+    - name: Secret unifi-mongo (passwords generated once, kept in ~/.k3s-homelab)
+      kubernetes.core.k8s:
+        context: "{{ kube_context }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: unifi-mongo, namespace: unifi}
+          type: Opaque
+          stringData:
+            MONGO_PASS: "{{ lookup('ansible.builtin.password', local_secrets ~ '/unifi-mongo-pass length=48 chars=hexdigits') }}"
+            MONGO_ROOT_PASS: "{{ lookup('ansible.builtin.password', local_secrets ~ '/unifi-mongo-root-pass length=48 chars=hexdigits') }}"
+      no_log: true
+
+    # ---------- Vault TLS (private CA stays on this machine) ----------
+    - name: PKI dir
+      ansible.builtin.file:
+        path: "{{ pki_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: CA key
+      community.crypto.openssl_privatekey:
+        path: "{{ pki_dir }}/ca.key"
+        type: ECC
+        curve: secp256r1
+        mode: "0600"
+
+    - name: CA CSR
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ pki_dir }}/ca.key"
+        common_name: homelab-vault-ca
+        basic_constraints: ["CA:TRUE", "pathlen:0"]
+        basic_constraints_critical: true
+        key_usage: [keyCertSign, cRLSign]
+        key_usage_critical: true
+      register: ca_csr
+      changed_when: false
+
+    - name: CA cert (10y)
+      community.crypto.x509_certificate:
+        path: "{{ pki_dir }}/ca.crt"
+        csr_content: "{{ ca_csr.csr }}"
+        privatekey_path: "{{ pki_dir }}/ca.key"
+        provider: selfsigned
+        selfsigned_not_after: "+3650d"
+
+    - name: Server key
+      community.crypto.openssl_privatekey:
+        path: "{{ pki_dir }}/tls.key"
+        type: ECC
+        curve: secp256r1
+        mode: "0600"
+
+    - name: Server CSR
+      community.crypto.openssl_csr:
+        path: "{{ pki_dir }}/tls.csr"
+        privatekey_path: "{{ pki_dir }}/tls.key"
+        common_name: vault
+        extended_key_usage: [serverAuth, clientAuth]
+        key_usage: [digitalSignature]
+        key_usage_critical: true
+        subject_alt_name: "{{ (['DNS:vault', 'DNS:vault.vault', 'DNS:vault.vault.svc', 'DNS:vault.vault.svc.cluster.local',
+                                 'DNS:vault-active.vault.svc', 'DNS:vault-vip.vault.svc', 'DNS:vault-internal', 'DNS:*.vault-internal',
+                                 'DNS:*.vault-internal.vault.svc.cluster.local', 'IP:127.0.0.1', 'IP:' ~ env.metallb.ips.vault]
+                               + (range(env.vault.replicas | int) | map('regex_replace', '^(.*)$', 'DNS:vault-\\1.vault-internal') | list)
+                               + (vault_extra_sans | default(['DNS:vault.home.arpa']))) }}"
+
+    - name: Server cert (397d, signed by CA)
+      community.crypto.x509_certificate:
+        path: "{{ pki_dir }}/tls.crt"
+        csr_path: "{{ pki_dir }}/tls.csr"
+        provider: ownca
+        ownca_path: "{{ pki_dir }}/ca.crt"
+        ownca_privatekey_path: "{{ pki_dir }}/ca.key"
+        ownca_not_after: "+397d"
+
+    - name: Secret vault-tls
+      kubernetes.core.k8s:
+        context: "{{ kube_context }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: vault-tls, namespace: vault}
+          type: Opaque
+          stringData:
+            ca.crt: "{{ lookup('file', pki_dir ~ '/ca.crt') }}"
+            tls.crt: "{{ lookup('file', pki_dir ~ '/tls.crt') }}"
+            tls.key: "{{ lookup('file', pki_dir ~ '/tls.key') }}"
+      no_log: true
+
+    # ---------- helmfile ----------
+    - name: Helmfile deps
+      ansible.builtin.command:
+        cmd: helmfile deps
+        chdir: "{{ repo_root }}"
+      environment: &helm_env
+        KUBECONFIG: "{{ lookup('env', 'HOME') }}/.kube/config"
+        HELM_KUBECONTEXT: "{{ kube_context }}"
+        TS_OAUTH_CLIENT_ID: "{{ secrets_from.vault_ts_oauth_client_id }}"
+        TS_OAUTH_CLIENT_SECRET: "{{ secrets_from.vault_ts_oauth_client_secret }}"
+      changed_when: false
+
+    - name: Helmfile apply
+      ansible.builtin.command:
+        cmd: "helmfile --kube-context {{ kube_context }} apply {{ '' if deploy_omada | bool else '-l name!=omada' }}"
+        chdir: "{{ repo_root }}"
+      environment: *helm_env
+      register: helmfile_apply
+      changed_when: "'UPDATED RELEASES' in helmfile_apply.stdout or 'Release was not present' in helmfile_apply.stdout"
+
+    - name: Next steps
+      ansible.builtin.debug:
+        msg:
+          - "Vault: init + unseal by hand (keys must not pass through Ansible) - README step 8."
+          - "Omada was {{ 'deployed' if deploy_omada | bool else 'skipped' }}. Scale Swarm Omada to 0, then re-run with -e deploy_omada=true."

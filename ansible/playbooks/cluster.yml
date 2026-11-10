@@ -1,0 +1,7 @@
+# Prep + the official k3s installer, in one run.
+#   ansible-playbook playbooks/cluster.yml
+- name: Homelab prep
+  ansible.builtin.import_playbook: prep.yml
+
+- name: Install k3s (k3s-io/k3s-ansible)
+  ansible.builtin.import_playbook: k3s.orchestration.site

@@ -1,0 +1,5 @@
+helmfile.lock
+*.key
+vault-init.json
+ansible/collections/
+ansible/.venv/

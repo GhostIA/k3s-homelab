@@ -1,0 +1,108 @@
+environments:
+  default:
+    values:
+      - env.yaml
+---
+repositories:
+  - name: metallb
+    url: https://metallb.github.io/metallb
+  - name: tailscale
+    url: https://pkgs.tailscale.com/helmcharts
+  - name: longhorn
+    url: https://charts.longhorn.io
+  - name: hashicorp
+    url: https://helm.releases.hashicorp.com
+  - name: unifi-os
+    url: https://chrissnell.github.io/unifi-os-kubernetes
+  - name: bjw-s
+    url: ghcr.io/bjw-s-labs/helm
+    oci: true
+  - name: mbentley
+    url: registry-1.docker.io/mbentley
+    oci: true
+
+helmDefaults:
+  wait: true
+  timeout: 900
+  createNamespace: true
+
+releases:
+  # ---------- platform ----------
+  - name: metallb
+    namespace: metallb-system
+    chart: metallb/metallb
+    version: 0.15.3
+
+  - name: tailscale-operator
+    namespace: tailscale
+    chart: tailscale/tailscale-operator
+    values:
+      - oauth:
+          clientId: {{ requiredEnv "TS_OAUTH_CLIENT_ID" | quote }}
+          clientSecret: {{ requiredEnv "TS_OAUTH_CLIENT_SECRET" | quote }}
+        operatorConfig:
+          hostname: {{ .Values.tailscale.operatorHostname }}
+        apiServerProxyConfig:
+          mode: "true"
+
+  # MetalLB pool/peer/advertisement, Vault leader VIP, optional Tailscale Connector
+  - name: cluster-config
+    namespace: metallb-system
+    chart: ./charts/cluster-config
+    needs:
+      - metallb-system/metallb
+      - tailscale/tailscale-operator
+    values:
+      - metallb: {{ .Values.metallb | toYaml | nindent 10 }}
+        tailscale: {{ .Values.tailscale | toYaml | nindent 10 }}
+
+  - name: longhorn
+    namespace: longhorn-system
+    chart: longhorn/longhorn
+    version: 1.12.1
+    values:
+      - values/longhorn.yaml.gotmpl
+
+  # ---------- apps ----------
+  - name: vault
+    namespace: vault
+    chart: hashicorp/vault
+    wait: false              # pods are NotReady until unsealed
+    version: 0.34.1           # Vault 2.0.4
+    needs:
+      - metallb-system/cluster-config
+    values:
+      - values/vault.yaml.gotmpl
+
+  - name: omada
+    namespace: omada
+    chart: mbentley/omada-controller-helm
+    version: 1.5.4            # controller 6.3.0.111
+    needs:
+      - metallb-system/cluster-config
+      - longhorn-system/longhorn
+    values:
+      - values/omada.yaml.gotmpl
+
+  - name: unifi
+    namespace: unifi
+    chart: bjw-s/app-template
+    version: 4.6.2
+    installed: {{ .Values.unifi.enabled }}
+    needs:
+      - metallb-system/cluster-config
+      - longhorn-system/longhorn
+    values:
+      - values/unifi.yaml.gotmpl
+
+  # Privileged systemd-PID1 appliance with bundled Mongo/Postgres/RabbitMQ. See README.
+  - name: unifi-os
+    namespace: unifi-os
+    chart: unifi-os/unifi-os-server
+    version: 0.2.16           # UOS 5.1.42, image pinned by digest in the chart
+    installed: {{ .Values.unifiOs.enabled }}
+    needs:
+      - metallb-system/cluster-config
+      - longhorn-system/longhorn
+    values:
+      - values/unifi-os.yaml.gotmpl

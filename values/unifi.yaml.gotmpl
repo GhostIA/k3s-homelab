@@ -1,0 +1,152 @@
+# UniFi Network Application (linuxserver) + dedicated MongoDB, via bjw-s app-template.
+# Secret `unifi-mongo` (namespace unifi) must exist first: keys MONGO_PASS, MONGO_ROOT_PASS.
+defaultPodOptions:
+  nodeSelector:
+    {{ .Values.netctl.label }}: {{ .Values.netctl.value }}
+    # Mongo 5+ needs AVX on x86 / ARMv8.2-A on arm64. Drop if your netctl nodes qualify either way.
+    kubernetes.io/arch: amd64
+  tolerations:
+    - {key: {{ .Values.netctl.label }}, operator: Equal, value: {{ .Values.netctl.value }}, effect: NoSchedule}
+
+controllers:
+  unifi:
+    strategy: Recreate
+    containers:
+      app:
+        image:
+          repository: lscr.io/linuxserver/unifi-network-application
+          tag: 10.4.57
+        env:
+          TZ: {{ .Values.timezone }}
+          PUID: "1000"
+          PGID: "1000"
+          MEM_LIMIT: "1024"
+          # Read on FIRST start only, then written to /config/data/system.properties.
+          # Changing these later means editing/deleting that file (see README).
+          MONGO_HOST: unifi-mongo
+          MONGO_PORT: "27017"
+          MONGO_DBNAME: unifi
+          MONGO_AUTHSOURCE: admin
+          MONGO_USER: unifi
+          MONGO_PASS:
+            valueFrom:
+              secretKeyRef:
+                name: unifi-mongo
+                key: MONGO_PASS
+        resources:
+          requests:
+            cpu: 250m
+            memory: 1Gi
+          limits:
+            memory: 2Gi
+
+  mongo:
+    strategy: Recreate
+    containers:
+      app:
+        image:
+          repository: docker.io/library/mongo
+          tag: "8.0"
+        env:
+          MONGO_INITDB_ROOT_USERNAME: root
+          MONGO_INITDB_ROOT_PASSWORD:
+            valueFrom:
+              secretKeyRef:
+                name: unifi-mongo
+                key: MONGO_ROOT_PASS
+          MONGO_AUTHSOURCE: admin
+          MONGO_DBNAME: unifi
+          MONGO_USER: unifi
+          MONGO_PASS:
+            valueFrom:
+              secretKeyRef:
+                name: unifi-mongo
+                key: MONGO_PASS
+        resources:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            memory: 1Gi
+
+service:
+  app:
+    controller: unifi
+    type: LoadBalancer
+    externalTrafficPolicy: Local   # preserve device source IPs; MetalLB only advertises from the pod's node
+    annotations:
+      metallb.io/loadBalancerIPs: {{ .Values.metallb.ips.unifi }}
+      tailscale.com/expose: "true"
+      tailscale.com/hostname: unifi
+    ports:
+      https:
+        port: 8443
+        protocol: TCP
+      inform:
+        port: 8080
+        protocol: TCP
+      stun:
+        port: 3478
+        protocol: UDP
+      discovery:
+        port: 10001
+        protocol: UDP
+  mongo:
+    controller: mongo
+    forceRename: unifi-mongo
+    ports:
+      mongo:
+        port: 27017
+        protocol: TCP
+
+configMaps:
+  mongo-init:
+    data:
+      # Same roles as linuxserver's init-mongo.sh (incl. _audit and _restore DBs).
+      # Runs only against an empty /data/db.
+      init-mongo.sh: |
+        #!/bin/bash
+        mongosh <<EOF
+        use ${MONGO_AUTHSOURCE}
+        db.auth("${MONGO_INITDB_ROOT_USERNAME}", "${MONGO_INITDB_ROOT_PASSWORD}")
+        db.createUser({
+          user: "${MONGO_USER}",
+          pwd: "${MONGO_PASS}",
+          roles: [
+            { db: "${MONGO_AUTHSOURCE}", role: "clusterMonitor" },
+            { db: "${MONGO_DBNAME}", role: "dbOwner" },
+            { db: "${MONGO_DBNAME}_stat", role: "dbOwner" },
+            { db: "${MONGO_DBNAME}_audit", role: "dbOwner" },
+            { db: "${MONGO_DBNAME}_restore", role: "dbOwner" }
+          ]
+        })
+        EOF
+
+persistence:
+  config:
+    type: persistentVolumeClaim
+    storageClass: longhorn
+    accessMode: ReadWriteOnce
+    size: 5Gi
+    advancedMounts:
+      unifi:
+        app:
+          - path: /config
+  mongo-data:
+    type: persistentVolumeClaim
+    storageClass: longhorn
+    accessMode: ReadWriteOnce
+    size: 10Gi
+    advancedMounts:
+      mongo:
+        app:
+          - path: /data/db
+  mongo-init:
+    type: configMap
+    identifier: mongo-init
+    advancedMounts:
+      mongo:
+        app:
+          - path: /docker-entrypoint-initdb.d/init-mongo.sh
+            subPath: init-mongo.sh
+            readOnly: true

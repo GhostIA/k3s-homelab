@@ -1,0 +1,86 @@
+# Removes every trace of the manual attempts so cluster.yml starts clean.
+# DESTRUCTIVE: deletes k3s, its data (/srv/k3s, /var/lib/rancher/k3s), configs and tokens.
+#   ansible-playbook playbooks/wipe.yml -e confirm_wipe=yes
+- name: Wipe previous k3s attempts
+  hosts: k3s_cluster
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Require explicit confirmation
+      ansible.builtin.assert:
+        that: confirm_wipe | default('') == 'yes'
+        fail_msg: "Refusing to wipe. Re-run with -e confirm_wipe=yes"
+      run_once: true  # noqa: run-once[task]
+
+    - name: Find k3s uninstall scripts
+      ansible.builtin.stat:
+        path: "/usr/local/bin/{{ item }}"
+      loop: [k3s-uninstall.sh, k3s-agent-uninstall.sh]
+      register: wipe_uninstallers
+
+    - name: Run k3s uninstall scripts that exist
+      ansible.builtin.command: "{{ item.stat.path }}"
+      loop: "{{ wipe_uninstallers.results | selectattr('stat.exists') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true
+
+    - name: Remove leftover k3s state and configs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/rancher/k3s
+        - /etc/rancher/node
+        - /var/lib/rancher/k3s
+        - "{{ k3s_server_location }}"
+        - /usr/local/bin/k3s-install.sh
+        - /tmp/k3s-install.sh
+        - /tmp/k3s-token
+        - /etc/modules-load.d/k3s.conf
+        - /etc/sysctl.d/90-k3s.conf
+
+    - name: Check firewalld
+      ansible.builtin.systemd_service:
+        name: firewalld
+      register: wipe_firewalld
+      failed_when: false
+
+    - name: Remove the hand-made firewalld bits (k3s zone that blocked SSH, forward policy)
+      when: wipe_firewalld.status.ActiveState | default('') == 'active'
+      block:
+        - name: List zones
+          ansible.builtin.command: firewall-cmd --permanent --get-zones
+          register: wipe_zones
+          changed_when: false
+
+        - name: Delete zone k3s
+          when: "'k3s' in wipe_zones.stdout.split()"
+          ansible.builtin.command: firewall-cmd --permanent --delete-zone=k3s
+          changed_when: true
+
+        - name: List policies
+          ansible.builtin.command: firewall-cmd --permanent --get-policies
+          register: wipe_policies
+          changed_when: false
+
+        - name: Delete policy k3s-to-pods
+          when: "'k3s-to-pods' in wipe_policies.stdout.split()"
+          ansible.builtin.command: firewall-cmd --permanent --delete-policy=k3s-to-pods
+          changed_when: true
+
+        - name: Remove rich rules added by hand for the node CIDR
+          ansible.posix.firewalld:
+            zone: "{{ item.0 }}"
+            rich_rule: >-
+              rule family=ipv4 source address={{ node_cidr }}
+              port port={{ item.1.split('/')[0] }} protocol={{ item.1.split('/')[1] }} accept
+            state: disabled
+            permanent: true
+          loop: "{{ ['public', 'FedoraServer', 'FedoraWorkstation']
+                    | product(['10250/tcp', '8472/udp', '7946/tcp', '7946/udp', '6443/tcp', '2379-2380/tcp']) | list }}"
+          failed_when: false
+
+        - name: Reload firewalld
+          ansible.builtin.command: firewall-cmd --reload
+          changed_when: true

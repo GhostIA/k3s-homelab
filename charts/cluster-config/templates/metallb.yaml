@@ -1,0 +1,29 @@
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: lan
+  namespace: metallb-system
+spec:
+  addresses:
+    - {{ .Values.metallb.pool }}
+  autoAssign: false
+---
+apiVersion: metallb.io/v1beta2
+kind: BGPPeer
+metadata:
+  name: hex-s
+  namespace: metallb-system
+spec:
+  myASN: {{ .Values.metallb.myASN }}
+  peerASN: {{ .Values.metallb.peerASN }}
+  peerAddress: {{ .Values.metallb.peerAddress }}
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  name: lan
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - lan
+  aggregationLength: 32

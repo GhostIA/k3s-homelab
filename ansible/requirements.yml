@@ -1,0 +1,9 @@
+collections:
+  # Official k3s installer (does prereqs, install, HA etcd, kubeconfig merge)
+  - name: https://github.com/k3s-io/k3s-ansible.git
+    type: git
+    version: main
+  - name: ansible.posix          # firewalld, sysctl
+  - name: community.general      # modprobe
+  - name: community.crypto       # Vault CA + server cert
+  - name: kubernetes.core        # namespaces, secrets, node labels/taints
