@@ -3,8 +3,17 @@ persistence:
   defaultClass: false               # local-path stays default; apps opt in with storageClassName: longhorn
   defaultClassReplicaCount: {{ .Values.longhorn.replicas }}
 
+csi:
+  # Stated explicitly so Longhorn doesn't have to detect it with a pod on every node.
+  kubeletRootDir: /var/lib/kubelet
+
 defaultSettings:
   taintToleration: {{ $tol | quote }}
+  # Disks only on nodes labelled node.longhorn.io/create-default-disk=true (rubik-pi, tachyon: ext4).
+  # The others have btrfs or little room, and reach volumes over the network.
+  createDefaultDiskLabeledNodes: true
+  # Without this a pod on a dead node keeps its volume and never fails over.
+  nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod
 
 longhornManager:
   tolerations:

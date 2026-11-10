@@ -1,16 +1,11 @@
 # UniFi Network Application (linuxserver) + dedicated MongoDB, via bjw-s app-template.
 # Secret `unifi-mongo` (namespace unifi) must exist first: keys MONGO_PASS, MONGO_ROOT_PASS.
-defaultPodOptions:
-  nodeSelector:
-    {{ .Values.netctl.label }}: {{ .Values.netctl.value }}
-    # Mongo 5+ needs AVX on x86 / ARMv8.2-A on arm64. Drop if your netctl nodes qualify either way.
-    kubernetes.io/arch: amd64
-  tolerations:
-    - {key: {{ .Values.netctl.label }}, operator: Equal, value: {{ .Values.netctl.value }}, effect: NoSchedule}
-
 controllers:
   unifi:
     strategy: Recreate
+    pod:
+      nodeSelector:
+        netctl-unifi: "true"
     containers:
       app:
         image:
@@ -42,6 +37,9 @@ controllers:
 
   mongo:
     strategy: Recreate
+    pod:
+      nodeSelector:
+        netctl-unifi-db: "true"   # mu-docker until another x86 node joins
     containers:
       app:
         image:

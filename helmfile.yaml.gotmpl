@@ -15,8 +15,7 @@ repositories:
   - name: unifi-os
     url: https://chrissnell.github.io/unifi-os-kubernetes
   - name: bjw-s
-    url: ghcr.io/bjw-s-labs/helm
-    oci: true
+    url: https://bjw-s-labs.github.io/helm-charts
   - name: mbentley
     url: registry-1.docker.io/mbentley
     oci: true
@@ -31,7 +30,15 @@ releases:
   - name: metallb
     namespace: metallb-system
     chart: metallb/metallb
-    version: 0.15.3
+    version: 0.16.2
+    values:
+      # Classic FRR mode. The frr-k8s default relies on a host-network webhook that the
+      # API server can't reach through the k3s agent tunnel (502), so BGP never configures.
+      - frrk8s:
+          enabled: false
+        speaker:
+          frr:
+            enabled: true
 
   - name: tailscale-operator
     namespace: tailscale
@@ -78,6 +85,7 @@ releases:
     namespace: omada
     chart: mbentley/omada-controller-helm
     version: 1.5.4            # controller 6.3.0.111
+    installed: {{ .Values.omada.enabled }}
     needs:
       - metallb-system/cluster-config
       - longhorn-system/longhorn

@@ -2,7 +2,7 @@
 
 ```
 helmfile apply
- ├─ metallb            0.15.3   BGP to hEX S, one /32 per service
+ ├─ metallb            0.16.2   BGP to hEX S, one /32 per service
  ├─ tailscale-operator          kubectl over tailnet + tailnet exposure of UIs
  ├─ cluster-config     local    MetalLB pool/peer/adv, vault-vip Service, optional Connector
  ├─ longhorn           1.12.1   replicated block storage (StorageClass "longhorn", not default)
@@ -65,13 +65,13 @@ kubectl --context k3s-homelab get nodes -o wide
 ```
 The sudo password comes from `vault.yml`. Use `-K` instead if you'd rather type it. The kubeconfig is merged into `~/.kube/config` as context `k3s-homelab`. That needs kubectl installed on this machine.
 
-## 3. hEX S BGP (RouterOS 7.20+, instance `i1`). One connection per node
+## 3. hEX S BGP (RouterOS 7.20+, instance `default`). One connection per node
 ```routeros
 /routing filter rule
 add chain=k3s-in  rule="if (dst in 192.168.31.0/27 && dst-len == 32) { accept } else { reject }"
 add chain=k3s-out rule="reject"
 /routing bgp connection
-add name=k3s-<node> instance=i1 remote.address=<NODE_IP> remote.as=65010 local.role=ebgp input.filter=k3s-in output.filter-chain=k3s-out
+add name=k3s-<node> instance=default remote.address=<NODE_IP> remote.as=65010 local.role=ebgp input.filter=k3s-in output.filter-chain=k3s-out
 ```
 
 ## 4. Deploy (everything except Omada)

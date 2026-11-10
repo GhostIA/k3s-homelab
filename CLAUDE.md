@@ -29,7 +29,7 @@ Ansible reads secrets from 1Password at run time, so `op` must be signed in on t
 - **Ask before anything destructive or disruptive:** `wipe.yml`, uninstalling k3s, reboots, deleting PVCs/namespaces, scaling down Swarm services, `stop_docker`, and firewall changes on a remote host. State what will happen and on which hosts, then wait.
 - **Never print, echo, log or commit secrets**: vault contents, tokens, sudo passwords, `~/.vault-pki/*.key`, kubeconfigs, Vault unseal keys/root token. Keep `no_log: true` on secret-handling tasks. Vault init/unseal stays manual. Don't automate it.
 - **Use premade collections/charts/modules over hand-written code.** Upstream chart if one exists, else `bjw-s/app-template`. Ansible: `ansible.posix`, `community.general`, `community.crypto`, `kubernetes.core`. Don't fork or reimplement `k3s.orchestration`. Configure it through its vars.
-- **Routing is BGP only. Never suggest or configure OSPF** anywhere (FreeBSD igc multicast breaks it). RouterOS is 7.20+: BGP needs `/routing bgp instance` and `instance=i1` on connections.
+- **Routing is BGP only. Never suggest or configure OSPF** anywhere (FreeBSD igc multicast breaks it). RouterOS is 7.20+: BGP needs `/routing bgp instance` and `instance=default` on connections (the instance on this hEX S is named `default`).
 - **firewalld over SSH:** never bind a whole subnet as a zone `source` (that locked SSH out once). Prefer rich rules in the existing zone. Test runtime-only first, or set a rollback timer, and confirm SSH from a second session before making it permanent.
 - Don't use Bitnami charts/images (moved to unmaintained `bitnamilegacy`, Aug 2025).
 - Flag mistakes and corrections immediately and plainly. Don't silently work around them.
@@ -87,8 +87,8 @@ client → hEX S → BGP `/32` (next-hop = a node's `.30` address) → kube-prox
 - k3s data in **/srv/k3s** (`k3s_server_location`; the collection symlinks /var/lib/rancher/k3s). servicelb + traefik disabled, embedded etcd (`--cluster-init` on mu-docker), secrets-encryption on.
 - `admin_cidrs` is `192.168.30.0/24` and `192.168.255.0/29`, applied as 6443 rich rules in the default zone on servers.
 - Control machine: macOS (Apple Silicon), used only to run Ansible and helmfile. It's never a node. `shred` doesn't exist there and `rm -P` has no effect (per its man page), so don't write secrets to disk expecting to erase them. BSD `sed` needs `sed -i ''`.
-- Single-writer apps (Omada, UniFi, their Mongos): 1 replica, failover via Longhorn on `role=netctl` nodes (currently label + `NoSchedule` taint in `deploy.yml`, see open items). Self-replicating apps (Vault Raft): local-path, one pod per node.
-- Longhorn supports only ext4 and XFS, so it can't use the btrfs NVMe paths or `/var` on mu-docker. Per-node data paths are undecided.
+- Single-writer apps (Omada, UniFi, their Mongos): 1 replica, failover via Longhorn. Placement is by label only, with no taint: `netctl_apps` in the inventory becomes `netctl-<app>=true`. Omada: radxa-qcom, rubik-pi. UniFi app: mu-docker, tachyon. UniFi Mongo: mu-docker only, until another x86 node joins. Self-replicating apps (Vault Raft): local-path, one pod per node.
+- Longhorn supports only ext4 and XFS, so it can't use the btrfs NVMe paths or `/var` on mu-docker. Its disks are on rubik-pi and tachyon only (`longhorn_disk: true` in the inventory, 2 replicas). Other nodes reach volumes over the network.
 
 ### Existing data (preserve all of it)
 - **Omada:** built-in Mongo, not external. The source data is **`/mnt/data/docker/omada6`** on radxa-qcom only. Don't use `/mnt/data/docker/omada` or `omada-backup`. Must never run alongside another Omada using the same data.
@@ -98,7 +98,7 @@ client → hEX S → BGP `/32` (next-hop = a node's `.30` address) → kube-prox
 
 ## Open items (not applied yet)
 - Deploy-stage changes required: Omada values still use the external Mongo secret and must move to built-in Mongo with `omada6` data (chart support unconfirmed). Repo UniFi values use `mongo:8.0` while the data is on 7.0.
-- Recommended, undecided: drop the netctl taint (tainting every node leaves nowhere for untolerating pods); add MetalLB speaker tolerations if the taint stays (otherwise `Local` VIPs on netctl nodes never get advertised); set Longhorn `nodeDownPodDeletionPolicy` so failover works on real node loss; add an `installed:` flag so a bare `helmfile apply` can't start Omada; per-app placement (which nodes get netctl, UniFi's amd64 pin).
+- Recommended, undecided: add an `installed:` flag so a bare `helmfile apply` can't start Omada. If a netctl taint is ever added back, MetalLB speakers need tolerations or `Local` VIPs on those nodes won't be advertised.
 - Known issues: `wipe.yml` fails on a data dir that is a mount point (mu-docker, and radxa-qcom once its subvolume exists). `deploy.yml` applies helmfile without showing a diff, and its helmfile tasks carry the Tailscale secret without `no_log`.
 - Unverified: VIP access from clients on the node VLAN is asymmetric through the hEX S, so check whether its forward chain drops invalid connections.
 

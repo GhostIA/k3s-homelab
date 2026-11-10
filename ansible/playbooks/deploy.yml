@@ -1,6 +1,7 @@
 # Cluster-side setup + helmfile, run from the control machine (needs kubectl, helm, helmfile).
-#   ansible-playbook playbooks/deploy.yml                 # everything except Omada
-#   ansible-playbook playbooks/deploy.yml -e deploy_omada=true   # after Swarm Omada is scaled to 0
+#   ansible-playbook playbooks/deploy.yml                        # k8s objects, then show the helmfile diff and stop
+#   ansible-playbook playbooks/deploy.yml -e apply_helmfile=true # apply it (everything except Omada)
+#   add -e deploy_omada=true once Omada's data is migrated and no other Omada is using it
 - name: Collect node names
   hosts: k3s_cluster
   gather_facts: true
@@ -19,7 +20,18 @@
     local_secrets: "{{ lookup('env', 'HOME') }}/.k3s-homelab"
     kube_context: k3s-homelab
     deploy_omada: false
+    apply_helmfile: false
+    first_install: false          # -e first_install=true: CRs can't be diffed until their CRDs exist
+    helmfile_base: >-
+      helmfile --kube-context {{ kube_context }}
+      {{ '--state-values-set omada.enabled=true' if deploy_omada | bool else '' }}
   tasks:
+    - name: Read Tailscale credentials from 1Password once
+      ansible.builtin.set_fact:
+        ts_oauth_client_id: "{{ secrets_from.vault_ts_oauth_client_id }}"
+        ts_oauth_client_secret: "{{ secrets_from.vault_ts_oauth_client_secret }}"
+      no_log: true
+
     - name: Load env.yaml
       ansible.builtin.include_vars:
         file: "{{ repo_root }}/env.yaml"
@@ -31,7 +43,21 @@
         fail_msg: "env.yaml still contains FILL values"
 
     # ---------- nodes ----------
-    - name: Label + taint netctl nodes
+    - name: Label netctl nodes and the apps each one may run
+      kubernetes.core.k8s:
+        context: "{{ kube_context }}"
+        state: patched
+        kind: Node
+        name: "{{ hostvars[item]['ansible_facts']['nodename'] }}"
+        definition:
+          metadata:
+            labels: "{{ {env.netctl.label: env.netctl.value}
+                        | combine(dict(hostvars[item]['netctl_apps'] | default([])
+                                       | map('regex_replace', '^', 'netctl-') | zip_longest([], fillvalue='true'))) }}"
+      loop: "{{ hostvars | dict2items | selectattr('key', 'in', groups['k3s_cluster'])
+                | selectattr('value.netctl', 'defined') | selectattr('value.netctl') | map(attribute='key') | list }}"
+
+    - name: Label Longhorn disk nodes (must exist before Longhorn installs)
       kubernetes.core.k8s:
         context: "{{ kube_context }}"
         state: patched
@@ -40,14 +66,9 @@
         definition:
           metadata:
             labels:
-              "{{ env.netctl.label }}": "{{ env.netctl.value }}"
-          spec:
-            taints:
-              - key: "{{ env.netctl.label }}"
-                value: "{{ env.netctl.value }}"
-                effect: NoSchedule
+              node.longhorn.io/create-default-disk: "true"
       loop: "{{ hostvars | dict2items | selectattr('key', 'in', groups['k3s_cluster'])
-                | selectattr('value.netctl', 'defined') | selectattr('value.netctl') | map(attribute='key') | list }}"
+                | selectattr('value.longhorn_disk', 'defined') | selectattr('value.longhorn_disk') | map(attribute='key') | list }}"
 
     # ---------- namespaces + secrets ----------
     - name: Namespaces
@@ -63,19 +84,6 @@
         path: "{{ local_secrets }}"
         state: directory
         mode: "0700"
-
-    - name: Secret omada-mongo
-      kubernetes.core.k8s:
-        context: "{{ kube_context }}"
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Secret
-          metadata: {name: omada-mongo, namespace: omada}
-          type: Opaque
-          stringData:
-            url: "{{ secrets_from.vault_omada_mongo_uri }}"
-      no_log: true
 
     - name: Secret unifi-mongo (passwords generated once, kept in ~/.k3s-homelab)
       kubernetes.core.k8s:
@@ -177,20 +185,55 @@
       environment: &helm_env
         KUBECONFIG: "{{ lookup('env', 'HOME') }}/.kube/config"
         HELM_KUBECONTEXT: "{{ kube_context }}"
-        TS_OAUTH_CLIENT_ID: "{{ secrets_from.vault_ts_oauth_client_id }}"
-        TS_OAUTH_CLIENT_SECRET: "{{ secrets_from.vault_ts_oauth_client_secret }}"
+        TS_OAUTH_CLIENT_ID: "{{ ts_oauth_client_id }}"
+        TS_OAUTH_CLIENT_SECRET: "{{ ts_oauth_client_secret }}"
       changed_when: false
+      no_log: true
+
+    - name: Helmfile diff
+      ansible.builtin.command:
+        cmd: "{{ helmfile_base }} diff --suppress-secrets"
+        chdir: "{{ repo_root }}"
+      environment: *helm_env
+      register: helmfile_diff
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Show the diff (Secrets suppressed)
+      ansible.builtin.debug:
+        var: helmfile_diff.stdout_lines
+
+    - name: Stop if the diff failed
+      ansible.builtin.assert:
+        that: helmfile_diff.rc == 0 or first_install | bool
+        fail_msg: "helmfile diff failed: {{ helmfile_diff.stderr_lines | default([]) | last | default('no error output') }}"
 
     - name: Helmfile apply
+      when: apply_helmfile | bool
       ansible.builtin.command:
-        cmd: "helmfile --kube-context {{ kube_context }} apply {{ '' if deploy_omada | bool else '-l name!=omada' }}"
+        cmd: "{{ helmfile_base }} apply --suppress-secrets {{ '--skip-diff-on-install' if first_install | bool else '' }}"
         chdir: "{{ repo_root }}"
       environment: *helm_env
       register: helmfile_apply
       changed_when: "'UPDATED RELEASES' in helmfile_apply.stdout or 'Release was not present' in helmfile_apply.stdout"
+      failed_when: false
+      no_log: true
+
+    - name: Show the apply output (Secrets suppressed)
+      when: apply_helmfile | bool
+      ansible.builtin.debug:
+        var: helmfile_apply.stdout_lines
+
+    - name: Stop if the apply failed
+      when: apply_helmfile | bool
+      ansible.builtin.assert:
+        that: helmfile_apply.rc == 0
+        fail_msg: "helmfile apply failed: {{ helmfile_apply.stderr_lines | default([]) | last | default('no error output') }}"
 
     - name: Next steps
       ansible.builtin.debug:
         msg:
-          - "Vault: init + unseal by hand (keys must not pass through Ansible) - README step 8."
-          - "Omada was {{ 'deployed' if deploy_omada | bool else 'skipped' }}. Scale Swarm Omada to 0, then re-run with -e deploy_omada=true."
+          - "{{ 'Applied.' if apply_helmfile | bool else 'Diff only. Re-run with -e apply_helmfile=true to apply it.' }}"
+          - "Vault: init + unseal by hand (keys must not pass through Ansible) - README step 5."
+          - "Omada was {{ 'included' if deploy_omada | bool else 'held back' }}. Add -e deploy_omada=true once its data is migrated."

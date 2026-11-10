@@ -1,5 +1,6 @@
 # Group names `server` / `agent` / `k3s_cluster` are what k3s.orchestration expects.
 # Server count must end up ODD (1, 3, 5). Add servers before agents.
+# netctl_apps labels a node netctl-<app>=true, which is what each app's nodeSelector matches.
 k3s_cluster:
   children:
     server:
@@ -7,6 +8,8 @@ k3s_cluster:
         mu-docker:
           ansible_host: 192.168.30.15
           extra_server_args: "--cluster-init"   # embedded etcd from day one, so servers 2/3 can join later
+          netctl: true
+          netctl_apps: [unifi, unifi-db]         # Mongo stays here until another x86 node joins
         # server2:
         #   ansible_host: FILL
         # server3:
@@ -15,16 +18,18 @@ k3s_cluster:
       hosts:
         radxa-qcom:
           ansible_host: 192.168.30.26
+          netctl: true
+          netctl_apps: [omada]
         rubik-pi:
           ansible_host: 192.168.30.30
+          longhorn_disk: true                    # Longhorn replicas live here
+          netctl: true
+          netctl_apps: [omada]
         tachyon:
           ansible_host: 192.168.30.29
           ansible_user: particle
+          longhorn_disk: true
+          netctl: true
+          netctl_apps: [unifi]
           # USB Ethernet is the LAN; Wi-Fi (.14) and cellular are backups: pin k3s to Ethernet.
           extra_agent_args: "--node-ip=192.168.30.29 --flannel-iface=enx9c69d36829ae"
-        # netctl1:
-        #   ansible_host: FILL
-        #   netctl: true                         # gets role=netctl label + taint (Omada/UniFi/Longhorn)
-        # netctl2:
-        #   ansible_host: FILL
-        #   netctl: true
