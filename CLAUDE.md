@@ -60,7 +60,7 @@ MetalLB in BGP mode **does not answer ARP**. If a VIP sat inside `192.168.30.0/2
 ### VXLANs: two different ones, don't confuse them
 1. **flannel (k3s CNI, current):** UDP **8472**, interface `flannel.1`, bridge `cni0`. Encapsulates pod-to-pod traffic between nodes across `192.168.30.0/24`.
    - Needs the `vxlan` kernel module. `prep.yml` persists it, which matters on the radxa-qcom vendor kernel.
-   - Firewall: on firewalld hosts, 8472/udp is allowed between node IPs (k3s.orchestration, zone `internal`), and `cni0`/`flannel.1` are in zone `trusted`. On tachyon, `prep.yml` allows it through ufw from node IPs on `wlp1s0` only.
+   - Firewall: on firewalld hosts, 8472/udp is allowed between node IPs (k3s.orchestration, zone `internal`), and `cni0`/`flannel.1` are in zone `trusted`. On tachyon, `prep.yml` allows it through ufw from node IPs on its Ethernet interface only.
    - VXLAN adds 50 bytes of overhead, so pod MTU is 1450 on 1500-byte links. Suspect MTU first if large transfers stall cross-node.
 2. **Docker Swarm overlay (legacy):** UDP **4789**, ingress routing mesh. It was the source of the past NFS and host-networking breakage. Docker is already stopped and disabled on mu-docker, radxa-qcom and tachyon, so the overlay is gone and the Swarm services are down. If Docker ever runs on a k3s node again, its iptables (`FORWARD` policy `DROP`) can break flannel. `stop_docker` exists for that case and isn't needed on the current nodes.
 
@@ -80,8 +80,8 @@ client → hEX S → BGP `/32` (next-hop = a node's `.30` address) → kube-prox
 |---|---|---|---|---|
 | mu-docker `.15` | k3s server | x86_64, 4 cores, 7 GB, Fedora 43, SELinux enforcing | `/srv/k3s` is a btrfs subvolume on the NVMe (`fstab`). `/var` is btrfs. Rest of `/srv` is XFS on eMMC | firewalld |
 | radxa-qcom `.26` | agent | arm64, Fedora 42, SELinux disabled, vendor kernel with only the nft path | Root is a 15 GB eMMC partition with little free. NVMe btrfs at `/mnt/data`. `/srv/k3s` becomes a btrfs subvolume through `k3s_data_btrfs_uuid`. About 41 GB of eMMC looks unallocated | firewalld |
-| rubik-pi `.30` | agent | arm64, 8 cores, 7 GB, Debian 13 | ext4 root, 101 GB free | no firewall. On DHCP, so it needs a reservation |
-| tachyon `.29` | agent, runs the Tailscale Connector | arm64, 8 cores, 7 GB, Ubuntu 24.04, `ansible_user: particle` | ext4 root, 84 GB free | LAN is Wi-Fi (`wlp1s0`) with a cellular default route behind it. k3s is pinned to the LAN with `extra_agent_args`. `manage_firewall: false`; `prep.yml` scopes ufw to the LAN. Node hostname is `tachyon-834c2db3` |
+| rubik-pi `.30` | agent (node name `rubikpi`) | arm64, 8 cores, 7 GB, Debian 13. Unreliable hardware clock: NTP plus a `k3s-agent` wait-for-time-sync drop-in, set on the host only and not in the repo | ext4 root, 101 GB free | no firewall. On DHCP, so it needs a reservation |
+| tachyon `.29` | agent, runs the Tailscale Connector | arm64, 8 cores, 7 GB, Ubuntu 24.04, `ansible_user: particle` | ext4 root, 84 GB free | LAN is USB Ethernet (`enx9c69d36829ae`, static `.29`). Default route order: Ethernet, cellular, then Wi-Fi (`wlp1s0`, DHCP `.14`). k3s is pinned to Ethernet with `extra_agent_args`, so losing Ethernet makes the node NotReady even though host internet falls back to cellular. `manage_firewall: false`; `prep.yml` scopes ufw to Ethernet (12 old `wlp1s0` rules remain, harmless). Node hostname is `tachyon-834c2db3` |
 
 ### Cluster
 - k3s data in **/srv/k3s** (`k3s_server_location`; the collection symlinks /var/lib/rancher/k3s). servicelb + traefik disabled, embedded etcd (`--cluster-init` on mu-docker), secrets-encryption on.
@@ -98,7 +98,7 @@ client → hEX S → BGP `/32` (next-hop = a node's `.30` address) → kube-prox
 
 ## Open items (not applied yet)
 - Deploy-stage changes required: Omada values still use the external Mongo secret and must move to built-in Mongo with `omada6` data (chart support unconfirmed). Repo UniFi values use `mongo:8.0` while the data is on 7.0.
-- Recommended, undecided: drop the netctl taint (tainting every node leaves nowhere for untolerating pods); add MetalLB speaker tolerations if the taint stays (otherwise `Local` VIPs on netctl nodes never get advertised); set Longhorn `nodeDownPodDeletionPolicy` so failover works on real node loss; add an `installed:` flag so a bare `helmfile apply` can't start Omada; per-app placement (no netctl on tachyon over Wi-Fi, UniFi's amd64 pin).
+- Recommended, undecided: drop the netctl taint (tainting every node leaves nowhere for untolerating pods); add MetalLB speaker tolerations if the taint stays (otherwise `Local` VIPs on netctl nodes never get advertised); set Longhorn `nodeDownPodDeletionPolicy` so failover works on real node loss; add an `installed:` flag so a bare `helmfile apply` can't start Omada; per-app placement (which nodes get netctl, UniFi's amd64 pin).
 - Known issues: `wipe.yml` fails on a data dir that is a mount point (mu-docker, and radxa-qcom once its subvolume exists). `deploy.yml` applies helmfile without showing a diff, and its helmfile tasks carry the Tailscale secret without `no_log`.
 - Unverified: VIP access from clients on the node VLAN is asymmetric through the hEX S, so check whether its forward chain drops invalid connections.
 

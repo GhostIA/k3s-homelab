@@ -1,4 +1,4 @@
 ansible_become_password: "{{ lookup('community.general.onepassword', 'op://Lab/Particle Tachyon User/password') }}"
 # The collection's ufw rules apply to every interface, cellular included. prep.yml scopes them to the LAN instead.
 manage_firewall: false
-ufw_lan_iface: wlp1s0
+ufw_lan_iface: enx9c69d36829ae
