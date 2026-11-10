@@ -73,7 +73,7 @@
         kind: Namespace
         name: "{{ item }}"
         state: present
-      loop: [omada, unifi, vault]
+      loop: [omada, unifi, vault, vault-secrets-operator-system]
 
     - name: Local secrets dir
       ansible.builtin.file:
@@ -172,6 +172,18 @@
             tls.crt: "{{ lookup('file', pki_dir ~ '/tls.crt') }}"
             tls.key: "{{ lookup('file', pki_dir ~ '/tls.key') }}"
       no_log: true
+
+    - name: Secret vault-ca for the Vault Secrets Operator (CA cert only, must exist before its chart)
+      kubernetes.core.k8s:
+        context: "{{ kube_context }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: vault-ca, namespace: vault-secrets-operator-system}
+          type: Opaque
+          stringData:
+            ca.crt: "{{ lookup('file', pki_dir ~ '/ca.crt') }}"
 
     # ---------- helmfile ----------
     - name: Helmfile deps

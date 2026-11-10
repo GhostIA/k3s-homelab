@@ -1,0 +1,17 @@
+{{- range .Values.auth }}
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: vault
+  namespace: {{ .namespace }}
+spec:
+  # No vaultConnectionRef: uses the operator's default VaultConnection.
+  method: kubernetes
+  mount: kubernetes
+  kubernetes:
+    role: {{ .role }}
+    serviceAccount: {{ .serviceAccount }}
+    audiences:
+      - https://kubernetes.default.svc.cluster.local
+{{- end }}

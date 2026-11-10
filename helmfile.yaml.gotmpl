@@ -81,6 +81,30 @@ releases:
     values:
       - values/vault.yaml.gotmpl
 
+  # Copies Vault KV secrets into ordinary Kubernetes Secrets (VaultStaticSecret).
+  - name: vault-secrets-operator
+    namespace: vault-secrets-operator-system
+    chart: hashicorp/vault-secrets-operator
+    version: 1.6.2
+    disableValidationOnInstall: true   # its default VaultConnection uses CRDs from the same chart
+    needs:
+      - vault/vault
+    values:
+      - defaultVaultConnection:
+          enabled: true
+          address: https://vault-active.vault.svc:8200
+          caCertSecret: vault-ca     # created by deploy.yml from ~/.vault-pki/ca.crt
+
+  # One VaultAuth per app namespace, using that app's Vault Kubernetes-auth role (see README).
+  - name: vault-auth
+    namespace: vault-secrets-operator-system
+    chart: ./charts/vault-auth
+    disableValidationOnInstall: true   # its CRDs come from vault-secrets-operator
+    needs:
+      - vault-secrets-operator-system/vault-secrets-operator
+    values:
+      - auth: {{ .Values.vaultAuth | toYaml | nindent 10 }}
+
   - name: omada
     namespace: omada
     chart: mbentley/omada-controller-helm

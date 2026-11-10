@@ -1,0 +1,2 @@
+# Set from env.yaml vaultAuth: [{namespace, role, serviceAccount}]
+auth: []

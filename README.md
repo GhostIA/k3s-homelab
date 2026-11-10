@@ -7,12 +7,14 @@ helmfile apply
  ├─ cluster-config     local    MetalLB pool/peer/adv, vault-vip Service, optional Connector
  ├─ longhorn           1.12.1   replicated block storage (StorageClass "longhorn", not default)
  ├─ vault              hashicorp/vault 0.34.1 → Vault 2.0.4, Raft HA, 1 pod/node, VIP follows leader
+ ├─ vault-secrets-operator  hashicorp/vault-secrets-operator 1.6.2, copies Vault KV into k8s Secrets
+ ├─ vault-auth         local    one VaultAuth per app namespace (env.yaml vaultAuth)
  ├─ omada              mbentley/omada-controller-helm 1.5.4 → 6.3.0.111, netctl nodes, Longhorn, Mongo on radxa
  ├─ unifi              bjw-s/app-template 4.6.2 → UNA 10.6.109 + mongo:8.0, netctl nodes, Longhorn   (unifi.enabled)
  └─ unifi-os           unifi-os/unifi-os-server 0.2.16 → UOS 5.1.42, privileged, netctl, Longhorn  (unifiOs.enabled, off by default)
 ```
 
-Namespaces: `metallb-system`, `tailscale`, `longhorn-system`, `vault`, `omada`, `unifi`, `unifi-os`.
+Namespaces: `metallb-system`, `tailscale`, `longhorn-system`, `vault`, `vault-secrets-operator-system`, `omada`, `unifi`, `unifi-os`.
 
 ## How the "many nodes, one IP" model works here
 | App | Replicas | Storage | One IP via |
@@ -90,14 +92,42 @@ Tailscale policy:
 ```
 
 ## 5. Vault init + unseal (by hand: keys never go through Ansible)
+Init once, straight into a 1Password document so the keys never touch disk or the screen. If `op` times out, unlock 1Password and rerun only the `printf ... | op document create` part: `$INIT` still holds the output, and init can't be repeated.
 ```sh
-kubectl --context k3s-homelab -n vault exec vault-0 -- vault operator init -key-shares=5 -key-threshold=3 -format=json > ~/vault-init.json
-for i in 0 1 2; do for k in 0 1 2; do
-  kubectl --context k3s-homelab -n vault exec vault-$i -- vault operator unseal "$(jq -r ".unseal_keys_b64[$k]" ~/vault-init.json)" >/dev/null
-done; done
+INIT=$(kubectl --context k3s-homelab -n vault exec vault-0 -- sh -c \
+  'VAULT_SKIP_VERIFY=true vault operator init -key-shares=5 -key-threshold=3 -format=json') \
+&& printf '%s' "$INIT" | op document create - --vault Lab --title "Vault init k3s-homelab" --file-name vault-init.json \
+&& echo saved
+unset INIT
+```
+Unseal each pod with 3 of the 5 keys (prompt is hidden). Do `vault-0` first, wait ~20 s for the others to join Raft, then `vault-1` and `vault-2`:
+```sh
+kubectl --context k3s-homelab -n vault exec -it vault-0 -- vault operator unseal    # x3, a different key each time
 curl --cacert ~/.vault-pki/ca.crt https://192.168.31.12:8200/v1/sys/health
 ```
-Move `~/vault-init.json` offline, then `shred -u` it. Every Vault pod restart needs another unseal.
+There's no auto-unseal: every Vault pod restart needs another unseal.
+
+## 5b. Vault Kubernetes auth + app roles (by hand, once)
+This config lives in Vault's Raft data, not in the repo, so redo it if Vault is ever rebuilt. The root token is read from 1Password and passed over stdin, so it's never printed.
+```sh
+op document get "Vault init k3s-homelab" --vault Lab \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["root_token"])' \
+  | kubectl --context k3s-homelab -n vault exec -i vault-0 -- sh -c '
+set -e; read -r VAULT_TOKEN; export VAULT_TOKEN
+vault auth enable kubernetes
+vault write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc:443
+vault secrets enable -path=secret -version=2 kv
+AUD=https://kubernetes.default.svc.cluster.local
+# app=namespace:serviceaccount, kept in step with env.yaml vaultAuth
+for spec in omada:omada:omada-omada-controller unifi:unifi:default tailscale:tailscale:operator; do
+  app=${spec%%:*}; rest=${spec#*:}; ns=${rest%%:*}; sa=${rest#*:}
+  printf "path \"secret/data/%s/*\" {\n  capabilities = [\"read\"]\n}\npath \"secret/metadata/%s/*\" {\n  capabilities = [\"read\", \"list\"]\n}\n" $app $app \
+    | vault policy write $app -
+  vault write auth/kubernetes/role/$app bound_service_account_names=$sa bound_service_account_namespaces=$ns \
+    audience=$AUD token_policies=$app token_ttl=1h token_max_ttl=4h
+done'
+```
+Each app can read only `secret/<app>/*`. To hand a secret to an app, write it in Vault (`vault kv put secret/unifi/mongo ...`) and add a `VaultStaticSecret` in the app's namespace with `vaultAuthRef: vault`, `mount: secret`, `type: kv-v2`, `path: unifi/mongo` and a `destination.name` for the Kubernetes Secret it creates. A new app also needs a role above and an entry in `env.yaml` `vaultAuth`.
 
 ## 6. Cutover
 **Omada.** Migrate the devices from the old controller (or reuse its IP), then:
