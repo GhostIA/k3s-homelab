@@ -1,5 +1,8 @@
 config:
   timezone: {{ .Values.timezone }}
+  # The restored database stores the old Swarm ports (8443/8080). Without this, requests on
+  # 8043 hit a NullPointerException in Omada's PortFilter and /login returns 500.
+  webConfigOverride: true
 
 service:
   type: LoadBalancer

@@ -1,0 +1,40 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Restarts the MetalLB speaker when its BGP session stays down while the network is fine.
+# Only counts failures when the link is up and the peer answers, because a restart can't help otherwise.
+set -u
+
+IFACE="{{ ufw_lan_iface }}"
+PEER="{{ ufw_bgp_peer }}"
+THRESHOLD=6   # checks in a row, every 30 seconds: 3 minutes, longer than BGP's own 2-minute retry
+COUNT_FILE=/run/metallb-bgp-watchdog.count
+
+healthy() {
+  rm -f "$COUNT_FILE"
+  exit 0
+}
+
+[ "$(cat "/sys/class/net/$IFACE/carrier" 2>/dev/null)" = "1" ] || healthy
+ping -c 1 -W 2 -I "$IFACE" "$PEER" >/dev/null 2>&1 || healthy
+
+pod=$(k3s crictl pods --namespace metallb-system --name metallb-speaker --state ready -q 2>/dev/null | head -n 1)
+[ -n "$pod" ] || healthy
+frr=$(k3s crictl ps --pod "$pod" --name '^frr$' --state running -q 2>/dev/null | head -n 1)
+[ -n "$frr" ] || healthy
+
+state=$(k3s crictl exec "$frr" vtysh -c "show bgp neighbors $PEER json" 2>/dev/null \
+  | grep -oE '"bgpState": *"[A-Za-z]+"' | sed -E 's/.*"([A-Za-z]+)"$/\1/')
+# An empty state means FRR didn't answer, which isn't evidence of a stuck session.
+if [ -z "$state" ] || [ "$state" = "Established" ]; then
+  healthy
+fi
+
+count=$(($(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1))
+if [ "$count" -lt "$THRESHOLD" ]; then
+  echo "$count" > "$COUNT_FILE"
+  exit 0
+fi
+
+rm -f "$COUNT_FILE"
+logger -t metallb-bgp-watchdog "BGP to $PEER stuck in $state with link up, restarting speaker pod $pod"
+k3s crictl stopp "$pod"

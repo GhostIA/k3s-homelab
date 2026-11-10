@@ -150,6 +150,58 @@
             delete: true
           loop: [2377/tcp, 4789/udp, 27017/tcp, 7946/tcp, 7946/udp]
 
+    # ---------- MetalLB BGP watchdog (hosts with bgp_watchdog) ----------
+    - name: MetalLB BGP watchdog
+      when: bgp_watchdog | default(false)
+      tags: [bgp_watchdog]
+      block:
+        - name: Install the watchdog script
+          ansible.builtin.template:
+            src: templates/metallb-bgp-watchdog.sh.j2
+            dest: /usr/local/sbin/metallb-bgp-watchdog
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Install the watchdog service
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/metallb-bgp-watchdog.service
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Restart the MetalLB speaker when its BGP session is stuck
+
+              [Service]
+              Type=oneshot
+              ExecStart=/usr/local/sbin/metallb-bgp-watchdog
+
+        - name: Install the watchdog timer
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/metallb-bgp-watchdog.timer
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Check the MetalLB BGP session every 30 seconds
+
+              [Timer]
+              OnBootSec=2min
+              OnUnitActiveSec=30s
+              AccuracySec=5s
+
+              [Install]
+              WantedBy=timers.target
+
+        - name: Enable the watchdog timer
+          ansible.builtin.systemd_service:
+            name: metallb-bgp-watchdog.timer
+            enabled: true
+            state: started
+            daemon_reload: true
+
     # ---------- firewalld ----------
     - name: Check firewalld
       ansible.builtin.systemd_service:

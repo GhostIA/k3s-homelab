@@ -18,7 +18,7 @@ uv run ansible k3s_cluster -m ansible.builtin.command -a whoami --become   # con
 uv run ansible-playbook playbooks/<name>.yml --syntax-check
 uvx ansible-lint playbooks/*.yml                                      # should pass the 'production' profile
 uv run ansible-playbook playbooks/cluster.yml
-uv run ansible-playbook playbooks/deploy.yml [-e deploy_omada=true]
+uv run ansible-playbook playbooks/deploy.yml [-e apply_helmfile=true]
 # repo root:
 helmfile template --skip-deps        # render check (needs TS_OAUTH_CLIENT_ID/SECRET set to anything)
 kubectl --context k3s-homelab get nodes -o wide
@@ -68,8 +68,8 @@ MetalLB itself uses no VXLAN. Speakers use memberlist on **7946/tcp+udp** for li
 
 ### VIP traffic path
 client → hEX S → BGP `/32` (next-hop = a node's `.30` address) → kube-proxy DNAT on that node → pod.
-- With `externalTrafficPolicy: Local` (UniFi, Vault), only nodes running a ready pod advertise the `/32`. There's no extra hop and the client source IP is preserved.
-- With `Cluster` (UniFi OS, and Omada if its chart default is `Cluster`; the repo doesn't set it for Omada and the default is unconfirmed), any node can advertise and may forward over flannel to another node, SNATing the client IP.
+- With `externalTrafficPolicy: Local` (UniFi, Vault, Omada), only nodes running a ready pod advertise the `/32`. There's no extra hop and the client source IP is preserved. Omada's chart has no value for this, so `deploy.yml` patches the Service after the helmfile apply.
+- With `Cluster` (UniFi OS), any node can advertise and may forward over flannel to another node, SNATing the client IP.
 - On firewalld nodes, the forwarded traffic must pass policy `k3s-to-pods` (ingress `ANY` → egress `trusted`).
 
 ## Environment facts
@@ -81,7 +81,7 @@ client → hEX S → BGP `/32` (next-hop = a node's `.30` address) → kube-prox
 | mu-docker `.15` | k3s server | x86_64, 4 cores, 7 GB, Fedora 43, SELinux enforcing | `/srv/k3s` is a btrfs subvolume on the NVMe (`fstab`). `/var` is btrfs. Rest of `/srv` is XFS on eMMC | firewalld |
 | radxa-qcom `.26` | agent | arm64, Fedora 42, SELinux disabled, vendor kernel with only the nft path | Root is a 15 GB eMMC partition with little free. NVMe btrfs at `/mnt/data`. `/srv/k3s` becomes a btrfs subvolume through `k3s_data_btrfs_uuid`. About 41 GB of eMMC looks unallocated | firewalld |
 | rubik-pi `.30` | agent (node name `rubikpi`) | arm64, 8 cores, 7 GB, Debian 13. Unreliable hardware clock: NTP plus a `k3s-agent` wait-for-time-sync drop-in, set on the host only and not in the repo | ext4 root, 101 GB free | no firewall. On DHCP, so it needs a reservation |
-| tachyon `.29` | agent, runs the Tailscale Connector | arm64, 8 cores, 7 GB, Ubuntu 24.04, `ansible_user: particle` | ext4 root, 84 GB free | LAN is USB Ethernet (`enx9c69d36829ae`, static `.29`). Default route order: Ethernet, cellular, then Wi-Fi (`wlp1s0`, DHCP `.14`). k3s is pinned to Ethernet with `extra_agent_args`, so losing Ethernet makes the node NotReady even though host internet falls back to cellular. `manage_firewall: false`; `prep.yml` scopes ufw to Ethernet (12 old `wlp1s0` rules remain, harmless). Node hostname is `tachyon-834c2db3` |
+| tachyon `.29` | agent, runs the Tailscale Connector | arm64, 8 cores, 7 GB, Ubuntu 24.04, `ansible_user: particle` | ext4 root, 84 GB free | LAN is USB Ethernet (`enx9c69d36829ae`, static `.29`). Default route order: Ethernet, cellular, then Wi-Fi (`wlp1s0`, DHCP `.14`). k3s is pinned to Ethernet with `extra_agent_args`, so losing Ethernet makes the node NotReady even though host internet falls back to cellular. `manage_firewall: false`; `prep.yml` scopes ufw to Ethernet (12 old `wlp1s0` rules remain, harmless). A short Ethernet drop can leave MetalLB's FRR stuck with no route to the hEX S, so `prep.yml` (tag `bgp_watchdog`) installs a systemd timer that restarts the speaker after 3 minutes of BGP down with the link up. Node hostname is `tachyon-834c2db3` |
 
 ### Cluster
 - k3s data in **/srv/k3s** (`k3s_server_location`; the collection symlinks /var/lib/rancher/k3s). servicelb + traefik disabled, embedded etcd (`--cluster-init` on mu-docker), secrets-encryption on.
@@ -97,9 +97,8 @@ client → hEX S → BGP `/32` (next-hop = a node's `.30` address) → kube-prox
 - `wipe.yml` doesn't touch Docker data, `/mnt/data`, or `/opt`.
 
 ## Open items (not applied yet)
-- Deploy-stage changes required: Omada values still use the external Mongo secret and must move to built-in Mongo with `omada6` data (chart support unconfirmed). Repo UniFi values use `mongo:8.0` while the data is on 7.0.
-- Recommended, undecided: add an `installed:` flag so a bare `helmfile apply` can't start Omada. If a netctl taint is ever added back, MetalLB speakers need tolerations or `Local` VIPs on those nodes won't be advertised.
-- Known issues: `wipe.yml` fails on a data dir that is a mount point (mu-docker, and radxa-qcom once its subvolume exists). `deploy.yml` applies helmfile without showing a diff, and its helmfile tasks carry the Tailscale secret without `no_log`.
+- Keep `omada.enabled: true` in `env.yaml`. Setting it to false makes the next apply uninstall Omada. If a netctl taint is ever added back, MetalLB speakers need tolerations or `Local` VIPs on those nodes won't be advertised.
+- Known issue: `wipe.yml` fails on a data dir that is a mount point (mu-docker, and radxa-qcom once its subvolume exists).
 - Unverified: VIP access from clients on the node VLAN is asymmetric through the hEX S, so check whether its forward chain drops invalid connections.
 
 ## Verifying changes

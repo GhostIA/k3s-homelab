@@ -1,7 +1,6 @@
 # Cluster-side setup + helmfile, run from the control machine (needs kubectl, helm, helmfile).
 #   ansible-playbook playbooks/deploy.yml                        # k8s objects, then show the helmfile diff and stop
-#   ansible-playbook playbooks/deploy.yml -e apply_helmfile=true # apply it (everything except Omada)
-#   add -e deploy_omada=true once Omada's data is migrated and no other Omada is using it
+#   ansible-playbook playbooks/deploy.yml -e apply_helmfile=true # apply it
 - name: Collect node names
   hosts: k3s_cluster
   gather_facts: true
@@ -19,12 +18,9 @@
     pki_dir: "{{ lookup('env', 'HOME') }}/.vault-pki"
     local_secrets: "{{ lookup('env', 'HOME') }}/.k3s-homelab"
     kube_context: k3s-homelab
-    deploy_omada: false
     apply_helmfile: false
     first_install: false          # -e first_install=true: CRs can't be diffed until their CRDs exist
-    helmfile_base: >-
-      helmfile --kube-context {{ kube_context }}
-      {{ '--state-values-set omada.enabled=true' if deploy_omada | bool else '' }}
+    helmfile_base: helmfile --kube-context {{ kube_context }}
   tasks:
     - name: Read Tailscale credentials from 1Password once
       ansible.builtin.set_fact:
@@ -231,9 +227,22 @@
         that: helmfile_apply.rc == 0
         fail_msg: "helmfile apply failed: {{ helmfile_apply.stderr_lines | default([]) | last | default('no error output') }}"
 
+    # The chart has no value for this. Helm leaves the field alone because the chart doesn't set it.
+    - name: Advertise the Omada VIP only from the node running Omada
+      when: apply_helmfile | bool and env.omada.enabled | bool
+      kubernetes.core.k8s:
+        context: "{{ kube_context }}"
+        state: patched
+        api_version: v1
+        kind: Service
+        namespace: omada
+        name: omada-omada-controller
+        definition:
+          spec:
+            externalTrafficPolicy: Local
+
     - name: Next steps
       ansible.builtin.debug:
         msg:
           - "{{ 'Applied.' if apply_helmfile | bool else 'Diff only. Re-run with -e apply_helmfile=true to apply it.' }}"
           - "Vault: init + unseal by hand (keys must not pass through Ansible) - README step 5."
-          - "Omada was {{ 'included' if deploy_omada | bool else 'held back' }}. Add -e deploy_omada=true once its data is migrated."
