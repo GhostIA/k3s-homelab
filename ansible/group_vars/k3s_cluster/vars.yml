@@ -22,8 +22,8 @@ server_config_yaml: |
 
 # ---------- secrets, read from 1Password at run time ----------
 vault_k3s_token: "{{ lookup('community.general.onepassword', 'op://Lab/k3s-token/credential') }}"
-vault_ts_oauth_client_id: "{{ lookup('community.general.onepassword', 'op://Lab/ts-oauth/username') }}"
-vault_ts_oauth_client_secret: "{{ lookup('community.general.onepassword', 'op://Lab/ts-oauth/credential') }}"
+vault_ts_oauth_client_id: "{{ lookup('community.general.onepassword', 'op://Lab/TS-Agent/username') }}"
+vault_ts_oauth_client_secret: "{{ lookup('community.general.onepassword', 'op://Lab/TS-Agent/credential') }}"
 
 # ---------- consumed by playbooks/prep.yml ----------
 node_cidr: 192.168.30.0/24
