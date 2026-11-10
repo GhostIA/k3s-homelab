@@ -3,6 +3,7 @@ collections:
   - name: https://github.com/k3s-io/k3s-ansible.git
     type: git
     version: main
+  - name: ansible.utils          # ipwrap filter used by k3s.orchestration
   - name: ansible.posix          # firewalld, sysctl
   - name: community.general      # modprobe
   - name: community.crypto       # Vault CA + server cert

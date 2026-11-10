@@ -1,0 +1,1 @@
+ansible_become_password: "{{ lookup('community.general.onepassword', 'op://Lab/Rubik Pi/password') }}"

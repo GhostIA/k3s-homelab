@@ -67,6 +67,22 @@
       loop: [br_netfilter, overlay, vxlan, nf_tables, nft_compat, nft_nat, nft_masq, nft_ct, xt_MASQUERADE, xt_comment]
 
     # ---------- data dir + SELinux ----------
+    - name: Put k3s data on a btrfs subvolume (hosts with k3s_data_btrfs_uuid)
+      when: k3s_data_btrfs_uuid is defined
+      block:
+        - name: Create subvolume
+          community.general.btrfs_subvolume:
+            name: /k3s
+            filesystem_uuid: "{{ k3s_data_btrfs_uuid }}"
+            state: present
+        - name: Mount subvolume
+          ansible.posix.mount:
+            path: "{{ k3s_server_location }}"
+            src: "UUID={{ k3s_data_btrfs_uuid }}"
+            fstype: btrfs
+            opts: nofail,subvol=k3s
+            state: mounted
+
     - name: Create k3s data dir
       ansible.builtin.file:
         path: "{{ k3s_server_location }}"
@@ -95,6 +111,35 @@
           INSTALL_K3S_SKIP_SELINUX_RPM: "true"
           INSTALL_K3S_SELINUX_WARN: "true"
 
+    # ---------- ufw (hosts with ufw_lan_iface) ----------
+    - name: Ufw rules scoped to the LAN
+      when: ufw_lan_iface is defined
+      block:
+        - name: Allow node traffic from cluster members on the LAN
+          community.general.ufw:
+            rule: allow
+            direction: in
+            interface: "{{ ufw_lan_iface }}"
+            from_ip: "{{ item.0 }}"
+            to_port: "{{ item.1.split('/')[0] }}"
+            proto: "{{ item.1.split('/')[1] }}"
+          loop: "{{ groups['k3s_cluster'] | difference([inventory_hostname]) | map('extract', hostvars, 'ansible_host')
+                    | product(['8472/udp', '10250/tcp', '7946/tcp', '7946/udp']) | list }}"
+
+        - name: Allow Pod and Service CIDRs
+          community.general.ufw:
+            rule: allow
+            from_ip: "{{ item }}"
+          loop: [10.42.0.0/16, 10.43.0.0/16]
+
+        - name: Remove Docker-era rules open to anywhere
+          community.general.ufw:
+            rule: allow
+            to_port: "{{ item.split('/')[0] }}"
+            proto: "{{ item.split('/')[1] }}"
+            delete: true
+          loop: [2377/tcp, 4789/udp, 27017/tcp, 7946/tcp, 7946/udp]
+
     # ---------- firewalld ----------
     - name: Check firewalld
       ansible.builtin.systemd_service:
@@ -109,14 +154,14 @@
       block:
         # k3s.orchestration binds every node IP to zone `internal`; keep SSH/Cockpit working
         # between nodes once that happens (this is what locked you out before).
-        - name: Keep SSH + Cockpit in zone internal
+        - name: Keep SSH, Cockpit and host-specific services in zone internal
           ansible.posix.firewalld:
             zone: internal
             service: "{{ item }}"
             state: enabled
             permanent: true
             immediate: true
-          loop: [ssh, cockpit]
+          loop: "{{ ['ssh', 'cockpit'] + (internal_zone_services | default([])) }}"
 
         - name: MetalLB memberlist
           ansible.posix.firewalld:

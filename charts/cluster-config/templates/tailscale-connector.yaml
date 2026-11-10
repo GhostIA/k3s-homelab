@@ -1,10 +1,22 @@
 {{- if .Values.tailscale.connector.enabled }}
 apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: {{ .Values.tailscale.connector.hostname }}
+spec:
+  statefulSet:
+    pod:
+      nodeSelector:
+        kubernetes.io/hostname: {{ .Values.tailscale.connector.nodeName }}
+---
+apiVersion: tailscale.com/v1alpha1
 kind: Connector
 metadata:
   name: {{ .Values.tailscale.connector.hostname }}
 spec:
   hostname: {{ .Values.tailscale.connector.hostname }}
+  proxyClass: {{ .Values.tailscale.connector.hostname }}
+  exitNode: {{ .Values.tailscale.connector.exitNode | default false }}
   subnetRouter:
     advertiseRoutes:
       {{- toYaml .Values.tailscale.connector.routes | nindent 6 }}

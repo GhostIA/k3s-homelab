@@ -4,7 +4,7 @@ k3s_cluster:
   children:
     server:
       hosts:
-        server1:
+        mu-docker:
           ansible_host: 192.168.30.15
           extra_server_args: "--cluster-init"   # embedded etcd from day one, so servers 2/3 can join later
         # server2:
@@ -15,9 +15,13 @@ k3s_cluster:
       hosts:
         radxa-qcom:
           ansible_host: 192.168.30.26
-        mu-docker:
-          ansible_host: 192.168.30.15
-        #   stop_docker: true                    # leave Swarm + disable Docker before k3s
+        rubik-pi:
+          ansible_host: 192.168.30.30
+        tachyon:
+          ansible_host: 192.168.30.29
+          ansible_user: particle
+          # LAN is Wi-Fi with a cellular default route behind it: pin k3s to the LAN.
+          extra_agent_args: "--node-ip=192.168.30.29 --flannel-iface=wlp1s0"
         # netctl1:
         #   ansible_host: FILL
         #   netctl: true                         # gets role=netctl label + taint (Omada/UniFi/Longhorn)

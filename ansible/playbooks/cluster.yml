@@ -1,5 +1,8 @@
 # Prep + the official k3s installer, in one run.
 #   ansible-playbook playbooks/cluster.yml
+- name: Load secrets
+  ansible.builtin.import_playbook: secrets.yml
+
 - name: Homelab prep
   ansible.builtin.import_playbook: prep.yml
 

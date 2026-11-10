@@ -1,7 +1,0 @@
-# cp vault.yml.example vault.yml && ansible-vault encrypt vault.yml
-# Never commit vault.yml unencrypted.
-vault_k3s_token: ""                 # openssl rand -hex 32
-vault_omada_mongo_uri: ""           # mongodb://<user>:<pass>@<radxa>:27017/omada
-vault_ts_oauth_client_id: ""
-vault_ts_oauth_client_secret: ""
-ansible_become_password: ""         # sudo password for ansible_user on the nodes (same on all, or move to host_vars/<host>/vault.yml)

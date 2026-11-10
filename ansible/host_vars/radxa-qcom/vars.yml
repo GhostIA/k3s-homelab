@@ -1,0 +1,4 @@
+ansible_become_password: "{{ lookup('community.general.onepassword', 'op://Lab/Radxa Q6A/password') }}"
+k3s_data_btrfs_uuid: f79bd8ee-cd88-4fdb-9e82-5236c2e2cffd   # NVMe; root is a 15 GB eMMC partition
+# Exports /mnt/data/nfs to the other nodes, whose IPs land in zone internal once k3s is installed.
+internal_zone_services: [nfs, mountd, rpc-bind]

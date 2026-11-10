@@ -20,9 +20,16 @@ server_config_yaml: |
   etcd-snapshot-schedule-cron: "0 */6 * * *"
   etcd-snapshot-retention: 20
 
+# ---------- secrets, read from 1Password at run time ----------
+vault_k3s_token: "{{ lookup('community.general.onepassword', 'op://Lab/k3s-token/credential') }}"
+# Still needed, as: name: "{{ lookup('community.general.onepassword', 'op://Lab/<item>/<field>') }}"
+#   vault_ts_oauth_client_id        deploy.yml
+#   vault_ts_oauth_client_secret    deploy.yml
+#   vault_omada_mongo_uri           deploy.yml
+
 # ---------- consumed by playbooks/prep.yml ----------
 node_cidr: 192.168.30.0/24
 # Where kubectl/helmfile/Ansible run from (your laptop). Gets 6443/tcp on the servers.
 # On the LAN: your laptop's subnet. Via Tailscale through the OPNsense subnet router:
 # the address OPNsense SNATs to on the node VLAN (often its 192.168.30.x interface IP).
-admin_cidrs: []
+admin_cidrs: [192.168.30.0/24, 192.168.255.0/29]
