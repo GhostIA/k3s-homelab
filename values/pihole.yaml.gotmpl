@@ -3,6 +3,9 @@
 controllers:
   pihole:
     strategy: Recreate
+    pod:
+      nodeSelector:
+        netctl-pihole: "true"   # rubik-pi and tachyon, the Longhorn disk nodes
     containers:
       app:
         image:

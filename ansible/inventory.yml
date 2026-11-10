@@ -24,12 +24,12 @@ k3s_cluster:
           ansible_host: 192.168.30.30
           longhorn_disk: true                    # Longhorn replicas live here
           netctl: true
-          netctl_apps: [omada]
+          netctl_apps: [omada, pihole]
         tachyon:
           ansible_host: 192.168.30.29
           ansible_user: particle
           longhorn_disk: true
           netctl: true
-          netctl_apps: [unifi]
+          netctl_apps: [unifi, pihole]           # pihole only on the Longhorn disk nodes
           # USB Ethernet is the LAN; Wi-Fi (.14) and cellular are backups: pin k3s to Ethernet.
           extra_agent_args: "--node-ip=192.168.30.29 --flannel-iface=enx9c69d36829ae"
