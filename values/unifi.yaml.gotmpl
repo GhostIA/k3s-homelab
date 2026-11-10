@@ -10,7 +10,7 @@ controllers:
       app:
         image:
           repository: lscr.io/linuxserver/unifi-network-application
-          tag: 10.4.57
+          tag: 10.6.109   # must be >= the version that wrote the .unf being restored
         env:
           TZ: {{ .Values.timezone }}
           PUID: "1000"

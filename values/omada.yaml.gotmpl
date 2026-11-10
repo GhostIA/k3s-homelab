@@ -22,9 +22,17 @@ persistence:
     storageClassName: longhorn
     size: 2Gi
 
+# First boot on restored data takes more than the chart's 5 minutes on these boards.
+startupProbe:
+  failureThreshold: 120    # 20 minutes
+  periodSeconds: 10
+  timeoutSeconds: 5
+readinessProbe:
+  timeoutSeconds: 5
+
 resources:
   requests:
     cpu: 250m
     memory: 1Gi
   limits:
-    memory: 2Gi
+    memory: 3Gi            # includes the bundled Mongo

@@ -2,3 +2,4 @@ ansible_become_password: "{{ lookup('community.general.onepassword', 'op://Lab/P
 # The collection's ufw rules apply to every interface, cellular included. prep.yml scopes them to the LAN instead.
 manage_firewall: false
 ufw_lan_iface: enx9c69d36829ae
+ufw_bgp_peer: 192.168.30.1   # hEX S, so a BGP session can re-establish from either side

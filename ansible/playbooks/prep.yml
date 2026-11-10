@@ -126,6 +126,16 @@
           loop: "{{ groups['k3s_cluster'] | difference([inventory_hostname]) | map('extract', hostvars, 'ansible_host')
                     | product(['8472/udp', '10250/tcp', '7946/tcp', '7946/udp']) | list }}"
 
+        - name: Allow BGP from the router on the LAN
+          when: ufw_bgp_peer is defined
+          community.general.ufw:
+            rule: allow
+            direction: in
+            interface: "{{ ufw_lan_iface }}"
+            from_ip: "{{ ufw_bgp_peer }}"
+            to_port: "179"
+            proto: tcp
+
         - name: Allow Pod and Service CIDRs
           community.general.ufw:
             rule: allow

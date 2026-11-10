@@ -8,7 +8,7 @@ helmfile apply
  ├─ longhorn           1.12.1   replicated block storage (StorageClass "longhorn", not default)
  ├─ vault              hashicorp/vault 0.34.1 → Vault 2.0.4, Raft HA, 1 pod/node, VIP follows leader
  ├─ omada              mbentley/omada-controller-helm 1.5.4 → 6.3.0.111, netctl nodes, Longhorn, Mongo on radxa
- ├─ unifi              bjw-s/app-template 4.6.2 → UNA 10.4.57 + mongo:8.0, netctl nodes, Longhorn   (unifi.enabled)
+ ├─ unifi              bjw-s/app-template 4.6.2 → UNA 10.6.109 + mongo:8.0, netctl nodes, Longhorn   (unifi.enabled)
  └─ unifi-os           unifi-os/unifi-os-server 0.2.16 → UOS 5.1.42, privileged, netctl, Longhorn  (unifiOs.enabled, off by default)
 ```
 
