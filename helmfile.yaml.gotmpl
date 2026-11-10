@@ -104,6 +104,7 @@ releases:
       - vault-secrets-operator-system/vault-secrets-operator
     values:
       - auth: {{ .Values.vaultAuth | toYaml | nindent 10 }}
+        secrets: {{ .Values.vaultSecrets | toYaml | nindent 10 }}
 
   - name: omada
     namespace: omada

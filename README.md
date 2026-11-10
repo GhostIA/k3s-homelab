@@ -127,7 +127,9 @@ for spec in omada:omada:omada-omada-controller unifi:unifi:default tailscale:tai
     audience=$AUD token_policies=$app token_ttl=1h token_max_ttl=4h
 done'
 ```
-Each app can read only `secret/<app>/*`. To hand a secret to an app, write it in Vault (`vault kv put secret/unifi/mongo ...`) and add a `VaultStaticSecret` in the app's namespace with `vaultAuthRef: vault`, `mount: secret`, `type: kv-v2`, `path: unifi/mongo` and a `destination.name` for the Kubernetes Secret it creates. A new app also needs a role above and an entry in `env.yaml` `vaultAuth`.
+Each app can read only `secret/<app>/*`. To hand a secret to an app, write it in Vault first, then add `{namespace, name, path}` to `env.yaml` `vaultSecrets`. The `vault-auth` chart turns it into a `VaultStaticSecret` that keeps the Kubernetes Secret `name` in sync (hourly). A new app also needs a role above and an entry in `env.yaml` `vaultAuth`.
+
+`unifi-mongo` is managed this way (`secret/unifi/mongo`), so `deploy.yml` no longer creates it. The Secret is owned by its `VaultStaticSecret`: deleting that object or removing the `vaultSecrets` entry deletes the Secret too. The passwords also still exist in `~/.k3s-homelab` as a bootstrap copy. Changing them in Vault doesn't change Mongo's real password, because UniFi and Mongo only read them on first start.
 
 ## 6. Cutover
 **Omada.** Migrate the devices from the old controller (or reuse its IP), then:

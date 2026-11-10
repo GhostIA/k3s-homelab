@@ -81,7 +81,9 @@
         state: directory
         mode: "0700"
 
+    # Bootstrap only: once secret/unifi/mongo is in env.yaml vaultSecrets, the operator owns this Secret.
     - name: Secret unifi-mongo (passwords generated once, kept in ~/.k3s-homelab)
+      when: "'unifi/mongo' not in (env.vaultSecrets | default([]) | map(attribute='path'))"
       kubernetes.core.k8s:
         context: "{{ kube_context }}"
         state: present

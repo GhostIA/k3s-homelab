@@ -1,2 +1,4 @@
 # Set from env.yaml vaultAuth: [{namespace, role, serviceAccount}]
 auth: []
+# Set from env.yaml vaultSecrets: [{namespace, name, path}]
+secrets: []
