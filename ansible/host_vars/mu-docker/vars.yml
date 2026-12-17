@@ -1,1 +1,4 @@
 ansible_become_password: "{{ lookup('community.general.onepassword', 'op://Lab/Cockpit-Mu/password') }}"
+k3s_data_btrfs_uuid: e6de7eb3-5cc6-419f-b975-b6b5e3f53c58   # NVMe; existing subvolume `k3s` holds the cluster data (etcd, CAs)
+nfs_mount: {src: "192.168.30.26:/mnt/data/nfs", path: /mnt/nfs}   # exported by radxa-qcom
+auto_security_updates: true   # daily around 06:00-07:00, reboots when an update needs it

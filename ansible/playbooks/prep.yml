@@ -83,6 +83,36 @@
             opts: nofail,subvol=k3s
             state: mounted
 
+    # The mount is nofail, so without this k3s could start on an empty directory and create a new cluster.
+    - name: Make k3s wait for its data mount
+      when: k3s_data_btrfs_uuid is defined
+      tags: [k3s_mount]
+      vars:
+        prep_k3s_unit: "{{ 'k3s' if inventory_hostname in groups['server'] else 'k3s-agent' }}"
+      block:
+        - name: Create the k3s unit drop-in directory
+          ansible.builtin.file:
+            path: "/etc/systemd/system/{{ prep_k3s_unit }}.service.d"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Require the data mount
+          ansible.builtin.copy:
+            dest: "/etc/systemd/system/{{ prep_k3s_unit }}.service.d/10-data-mount.conf"
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              RequiresMountsFor={{ k3s_server_location }}
+              AssertPathIsMountPoint={{ k3s_server_location }}
+
+        - name: Reload systemd
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+
     - name: Create k3s data dir
       ansible.builtin.file:
         path: "{{ k3s_server_location }}"
@@ -110,6 +140,70 @@
         extra_install_envs:
           INSTALL_K3S_SKIP_SELINUX_RPM: "true"
           INSTALL_K3S_SELINUX_WARN: "true"
+
+    # ---------- NFS mount (hosts with nfs_mount) ----------
+    - name: NFS mount
+      when: nfs_mount is defined
+      tags: [nfs]
+      block:
+        # systemd can't create it itself when the parent filesystem has no SELinux labels (NVMe at /mnt).
+        - name: Create the mount point with its default SELinux label
+          ansible.builtin.command:
+            cmd: "mkdir -p -Z {{ nfs_mount.path }}"
+            creates: "{{ nfs_mount.path }}"
+
+        - name: Add the NFS share to fstab, mounted on first access
+          ansible.posix.mount:
+            path: "{{ nfs_mount.path }}"
+            src: "{{ nfs_mount.src }}"
+            fstype: nfs
+            opts: nofail,_netdev,x-systemd.automount,x-systemd.mount-timeout=30
+            state: present
+
+        - name: Start the automount
+          when: not ansible_check_mode      # the unit exists only once fstab is written
+          ansible.builtin.systemd_service:
+            name: "{{ nfs_mount.path | regex_replace('^/', '') | replace('/', '-') }}.automount"
+            state: started
+            daemon_reload: true
+
+    # ---------- automatic security updates (Fedora hosts with auto_security_updates) ----------
+    - name: Automatic security updates
+      when: auto_security_updates | default(false) | bool
+      tags: [auto_updates]
+      block:
+        - name: Install dnf5-automatic
+          ansible.builtin.package:
+            name: dnf5-plugin-automatic
+            state: present
+
+        - name: Create the dnf5-automatic drop-in directory
+          ansible.builtin.file:
+            path: /etc/dnf/automatic.conf.d
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Security updates only, reboot when one needs it
+          ansible.builtin.copy:
+            dest: /etc/dnf/automatic.conf.d/50-homelab.conf
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [commands]
+              upgrade_type = security
+              download_updates = yes
+              apply_updates = yes
+              reboot = when-needed
+
+        - name: Enable the daily timer (06:00 plus up to an hour)
+          ansible.builtin.systemd_service:
+            name: dnf5-automatic.timer
+            state: started
+            enabled: true
+            daemon_reload: true
 
     # ---------- ufw (hosts with ufw_lan_iface) ----------
     - name: Ufw rules scoped to the LAN

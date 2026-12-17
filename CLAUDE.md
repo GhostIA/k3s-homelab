@@ -79,23 +79,30 @@ client → hEX S → BGP `/32` (next-hop = a node's `.30` address) → kube-prox
 
 | Node | Role | Hardware / OS | Storage | Firewall and network |
 |---|---|---|---|---|
-| mu-docker `.15` | k3s server | x86_64, 4 cores, 7 GB, Fedora 43, SELinux enforcing | `/srv/k3s` is a btrfs subvolume on the NVMe (`fstab`). `/var` is btrfs. Rest of `/srv` is XFS on eMMC | firewalld |
+| mu-docker `.15` | k3s server | x86_64, 4 cores, 7 GB, Fedora 45 (reinstalled 2026-12-16), SELinux enforcing | Root is a 15 GB XFS LV on eMMC. The NVMe (btrfs) is mounted whole at `/mnt`, and its `k3s` subvolume at `/srv/k3s` through `k3s_data_btrfs_uuid`. `/mnt/data` is the pre-reinstall `/var` | firewalld. Security updates run daily around 06:00-07:00 and reboot when needed (`auto_security_updates`) |
 | radxa-qcom `.26` | agent | arm64, Fedora 42, SELinux disabled, vendor kernel with only the nft path | Root is a 15 GB eMMC partition with little free. NVMe btrfs at `/mnt/data`. `/srv/k3s` becomes a btrfs subvolume through `k3s_data_btrfs_uuid`. About 41 GB of eMMC looks unallocated | firewalld |
-| rubik-pi `.30` | agent (node name `rubikpi`) | arm64, 8 cores, 7 GB, Debian 13. Unreliable hardware clock: NTP plus a `k3s-agent` wait-for-time-sync drop-in, set on the host only and not in the repo | ext4 root, 101 GB free | no firewall. On DHCP, so it needs a reservation |
-| tachyon `.29` | agent, runs the Tailscale Connector | arm64, 8 cores, 7 GB, Ubuntu 24.04, `ansible_user: particle` | ext4 root, 84 GB free | LAN is USB Ethernet (`enx9c69d36829ae`, static `.29`). Default route order: Ethernet, cellular, then Wi-Fi (`wlp1s0`, DHCP `.14`). k3s is pinned to Ethernet with `extra_agent_args`, so losing Ethernet makes the node NotReady even though host internet falls back to cellular. `manage_firewall: false`; `prep.yml` scopes ufw to Ethernet (12 old `wlp1s0` rules remain, harmless). A short Ethernet drop can leave MetalLB's FRR stuck with no route to the hEX S, so `prep.yml` (tag `bgp_watchdog`) installs a systemd timer that restarts the speaker after 3 minutes of BGP down with the link up. Node hostname is `tachyon-834c2db3` |
+| rubik-pi `.30` | agent (node name `rubikpi`) | arm64, 8 cores, 7 GB, Debian 13. Unreliable hardware clock: NTP plus a `k3s-agent` wait-for-time-sync drop-in, set on the host only and not in the repo | ext4 root, 101 GB free | no firewall. On DHCP with a reservation on the hEX S |
+| tachyon `.29` | agent, runs the Tailscale Connector | arm64, 8 cores, 7 GB, Ubuntu 24.04, `ansible_user: particle` | ext4 root, 84 GB free | LAN is USB Ethernet (`enx9c69d36829ae`, `.29` by DHCP reservation). Default route order: Ethernet, cellular, then Wi-Fi (`wlp1s0`, DHCP `.14`). k3s is pinned to Ethernet with `extra_agent_args`, so losing Ethernet makes the node NotReady even though host internet falls back to cellular. `manage_firewall: false`; `prep.yml` scopes ufw to Ethernet (12 old `wlp1s0` rules remain, harmless). A short Ethernet drop can leave MetalLB's FRR stuck with no route to the hEX S, so `prep.yml` (tag `bgp_watchdog`) installs a systemd timer that restarts the speaker after 3 minutes of BGP down with the link up. Node hostname is `tachyon-834c2db3` |
 
 ### Cluster
 - k3s data in **/srv/k3s** (`k3s_server_location`; the collection symlinks /var/lib/rancher/k3s). servicelb + traefik disabled, embedded etcd (`--cluster-init` on mu-docker), secrets-encryption on.
-- `admin_cidrs` is `192.168.30.0/24` and `192.168.255.0/29`, applied as 6443 rich rules in the default zone on servers.
+- `admin_cidrs` is `192.168.30.0/24`, `192.168.255.0/29` and `192.168.70.38/32` (the Mac), applied as 6443 rich rules in the default zone on servers.
 - Control machine: macOS (Apple Silicon), used only to run Ansible and helmfile. It's never a node. `shred` doesn't exist there and `rm -P` has no effect (per its man page), so don't write secrets to disk expecting to erase them. BSD `sed` needs `sed -i ''`.
 - Single-writer apps (Omada, UniFi, their Mongos): 1 replica, failover via Longhorn. Placement is by label only, with no taint: `netctl_apps` in the inventory becomes `netctl-<app>=true`. Omada: radxa-qcom, rubik-pi. UniFi app: mu-docker, tachyon. UniFi Mongo: mu-docker only, until another x86 node joins. Self-replicating apps (Vault Raft): local-path, one pod per node.
-- Longhorn supports only ext4 and XFS, so it can't use the btrfs NVMe paths or `/var` on mu-docker. Its disks are on rubik-pi and tachyon only (`longhorn_disk: true` in the inventory, 2 replicas). Other nodes reach volumes over the network.
+- Longhorn supports only ext4 and XFS, so it can't use the btrfs NVMe paths on mu-docker. Its disks are on rubik-pi and tachyon only (`longhorn_disk: true` in the inventory, 2 replicas). Other nodes reach volumes over the network.
 
 ### Existing data (preserve all of it)
 - **Omada:** built-in Mongo, not external. The source data is **`/mnt/data/docker/omada6`** on radxa-qcom only. Don't use `/mnt/data/docker/omada` or `omada-backup`. Must never run alongside another Omada using the same data.
-- **UniFi (old Swarm config, `/opt/unifi` on mu-docker):** Mongo 7.0 at `/opt/unifi/db_data`, config on NFS at `/mnt/nfs/unifi`. The user believes `db_data` may be stale, but its newest file is from 2026-11-09, so check before relying on anything older. `/srv/unifi-mongo` and `db_data.old` are older copies from 2026-09-22.
-- **NFS:** radxa-qcom exports `/mnt/data/nfs` to `192.168.30.0/24`, and mu-docker mounts it at `/mnt/nfs`. Keep using it. `internal_zone_services` in `host_vars/radxa-qcom/vars.yml` keeps NFS open to other nodes, whose IPs land in firewalld zone `internal`.
+- **UniFi (old Swarm config, formerly `/opt/unifi`, now `/mnt/Downloads/unifi` on mu-docker):** Mongo 7.0 at `/mnt/Downloads/unifi/db_data`, config on NFS at `/mnt/nfs/unifi`. The user believes `db_data` may be stale, but its newest file is from 2026-11-09, so check before relying on anything older. `db_data.old` is an older copy from 2026-09-22.
+- **NFS:** radxa-qcom exports `/mnt/data/nfs` to `192.168.30.0/24`, and mu-docker mounts it at `/mnt/nfs` through `nfs_mount` in its `host_vars` (automount, tag `nfs`). Keep using it. `internal_zone_services` in `host_vars/radxa-qcom/vars.yml` keeps NFS open to other nodes, whose IPs land in firewalld zone `internal`.
 - `wipe.yml` doesn't touch Docker data, `/mnt/data`, or `/opt`.
+
+### Reinstalling a node
+- **Server:** put the old k3s data back at `/srv/k3s` *before* running `cluster.yml`. On an empty data dir, k3s creates a new cluster with new CAs, even with the same token. Check that `server/db/etcd`, `server/tls` and `server/token` are there first.
+- If `/etc/rancher/node/password` is lost, k3s logs `unable to verify password for node`. Delete only that node's `<node>.node-password.k3s` secret in `kube-system`, then restart k3s on it.
+- `cluster.yml -l <host>` adds only that host's IP to firewalld zone `internal`, because the collection builds the list from gathered facts. On firewalld nodes the missing node IPs block flannel, so add them or run without `-l`.
+- `/srv/k3s` is a `nofail` mount, so `prep.yml` (tag `k3s_mount`) adds a drop-in that stops k3s from starting without it.
+- Unseal Vault afterwards.
 
 ## Open items (not applied yet)
 - Keep `omada.enabled: true` in `env.yaml`. Setting it to false makes the next apply uninstall Omada. If a netctl taint is ever added back, MetalLB speakers need tolerations or `Local` VIPs on those nodes won't be advertised.

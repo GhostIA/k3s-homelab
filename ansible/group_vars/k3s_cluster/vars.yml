@@ -30,4 +30,4 @@ node_cidr: 192.168.30.0/24
 # Where kubectl/helmfile/Ansible run from (your laptop). Gets 6443/tcp on the servers.
 # On the LAN: your laptop's subnet. Via Tailscale through the OPNsense subnet router:
 # the address OPNsense SNATs to on the node VLAN (often its 192.168.30.x interface IP).
-admin_cidrs: [192.168.30.0/24, 192.168.255.0/29]
+admin_cidrs: [192.168.30.0/24, 192.168.255.0/29, 192.168.70.38/32]   # .70.38 = the Mac on VLAN 70
