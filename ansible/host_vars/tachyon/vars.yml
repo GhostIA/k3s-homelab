@@ -5,3 +5,5 @@ ufw_lan_iface: enx9c69d36829ae
 ufw_bgp_peer: 192.168.30.1   # hEX S, so a BGP session can re-establish from either side
 # A short Ethernet drop can leave MetalLB's FRR stuck with no route to the peer.
 bgp_watchdog: true
+# NetworkManager UUID of the Ethernet profile ("Wired connection 2"). prep.yml keeps it available to all users.
+nm_lan_profile: 41910935-3a4e-3f18-9c93-6c75a11aa882
