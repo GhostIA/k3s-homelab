@@ -205,6 +205,26 @@
             enabled: true
             daemon_reload: true
 
+    # ---------- NetworkManager (hosts with nm_lan_profile) ----------
+    # A profile restricted to a user auto-connects only while that user is logged in,
+    # so the LAN stays down after a switch reboot. community.general.nmcli can't set this.
+    - name: LAN profile reconnects without a login session
+      when: nm_lan_profile is defined
+      tags: [nm_lan]
+      block:
+        - name: Read the LAN profile's user restriction
+          ansible.builtin.command:
+            argv: [nmcli, -g, connection.permissions, connection, show, "{{ nm_lan_profile }}"]
+          register: prep_nm_permissions
+          changed_when: false
+          check_mode: false
+
+        - name: Remove the user restriction
+          when: prep_nm_permissions.stdout | trim | length > 0
+          ansible.builtin.command:
+            argv: [nmcli, connection, modify, "{{ nm_lan_profile }}", connection.permissions, "", connection.autoconnect, "yes"]
+          changed_when: true
+
     # ---------- ufw (hosts with ufw_lan_iface) ----------
     - name: Ufw rules scoped to the LAN
       when: ufw_lan_iface is defined
